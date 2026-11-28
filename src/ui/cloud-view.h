@@ -31,6 +31,11 @@ public:
 
     CloneTasksDialog* cloneTasksDialog();
 
+    // Presentation adapters: keep one account controller and one repository model.
+    ReposTab* reposTab() const { return repos_tab_; }
+    AccountView* accountView() const { return account_view_; }
+    void createLibraryFromFolder(const QString& path);
+
 protected:
     void showEvent(QShowEvent *event);
     void hideEvent(QHideEvent *event);
@@ -39,6 +44,7 @@ protected:
 
 public slots:
     void showCloneTasksDialog();
+    void chooseFolderToSync();
 
 private slots:
     void refreshStatusBar();
@@ -47,7 +53,6 @@ private slots:
     void onSortOrderUpdated();
     void onMinimizeBtnClicked();
     void onCloseBtnClicked();
-    void chooseFolderToSync();
     void onAccountChanged();
     void onTabChanged(int index);
     void refreshServerStatus();

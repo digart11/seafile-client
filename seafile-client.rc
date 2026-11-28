@@ -88,12 +88,12 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "HaiWenHuZhi ltd."
-            VALUE "FileDescription", "Seafile Client"
+            VALUE "FileDescription", "Seafile (digART Edition)"
             VALUE "FileVersion", "9.0.22.0"
             VALUE "InternalName", "seafile-applet.exe"
             VALUE "LegalCopyright", "Copyright (C) 2021"
             VALUE "OriginalFilename", "seafile-applet.exe"
-            VALUE "ProductName", "Seafile Client"
+            VALUE "ProductName", "Seafile (digART Edition)"
             VALUE "ProductVersion", "9.0.22.0"
         END
     END

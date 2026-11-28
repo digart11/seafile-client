@@ -98,6 +98,7 @@ signals:
      */
     void beforeAccountSwitched();
     void accountsChanged();
+    void accountAdded(const Account& account);
     void accountAboutToRelogin(const Account& account);
     void accountRequireRelogin(const Account& account);
 

@@ -12,8 +12,8 @@ public:
     QString email;
     QString name;
     QString contact_email;
-    qint64 totalStorage;
-    qint64 usedStorage;
+    qint64 totalStorage = -1;
+    qint64 usedStorage = -1;
 };
 
 class Account {
@@ -136,11 +136,11 @@ public:
         return !isPro() && isAtLeastVersion(majorVersion, minorVersion, patchVersion);
     }
 
-    qint32 getTotalStorage() const {
+    qint64 getTotalStorage() const {
         return accountInfo.totalStorage;
     }
 
-    qint32 getUsedStorage() const {
+    qint64 getUsedStorage() const {
         return accountInfo.usedStorage;
     }
 

@@ -139,6 +139,7 @@
     <QtMoc Include="src\seafile-applet.h" />
     <QtMoc Include="src\seahub-notifications-monitor.h" />
     <QtMoc Include="src\server-status-service.h" />
+    <QtMoc Include="src\connection-state.h" />
     <QtMoc Include="src\settings-mgr.h" />
     <ClInclude Include="src\sync-error-service.h" />
     <QtMoc Include="src\traynotificationmanager.h" />
@@ -175,6 +176,9 @@
     <QtMoc Include="src\ui\repo-detail-dialog.h" />
     <QtMoc Include="src\ui\private-share-dialog.h" />
     <QtMoc Include="src\ui\main-window.h" />
+    <ClInclude Include="src\ui\glass-main-view.h" />
+    <ClInclude Include="src\ui\server-activity-view.h" />
+    <ClInclude Include="src\ui\cloud-folder.h" />
     <QtMoc Include="src\ui\logout-view.h" />
     <QtMoc Include="src\ui\login-dialog.h" />
     <QtMoc Include="src\ui\loading-view.h" />
@@ -208,6 +212,9 @@
     <ClInclude Include="src\utils\translate-commit-desc.h" />
     <ClInclude Include="src\utils\uninstall-helpers.h" />
     <ClInclude Include="src\utils\utils-win.h" />
+    <ClInclude Include="src\utils\explorer-navigation.h" />
+    <ClInclude Include="src\sync-destination.h" />
+    <ClInclude Include="src\sync-paths.h" />
     <ClInclude Include="src\utils\utils.h" />
     <QtMoc Include="src\api\requests.h" />
     <QtMoc Include="src\api\api-request.h" />
@@ -234,6 +241,8 @@
     <ClCompile Include="src\avatar-service.cpp" />
     <ClCompile Include="src\certs-mgr.cpp" />
     <ClCompile Include="src\configurator.cpp" />
+    <ClCompile Include="src\sync-destination.cpp" />
+    <ClCompile Include="src\sync-paths.cpp" />
     <ClCompile Include="src\crash-handler.cpp" />
     <ClCompile Include="src\customization-service.cpp" />
     <ClCompile Include="src\daemon-mgr.cpp" />
@@ -272,6 +281,7 @@
     <ClCompile Include="src\seafile-applet.cpp" />
     <ClCompile Include="src\seahub-notifications-monitor.cpp" />
     <ClCompile Include="src\server-status-service.cpp" />
+    <ClCompile Include="src\connection-state.cpp" />
     <ClCompile Include="src\settings-mgr.cpp" />
     <ClCompile Include="src\shib\shib-login-dialog.cpp" />
     <ClCompile Include="src\sync-error-service.cpp" />
@@ -288,6 +298,8 @@
     <ClCompile Include="src\ui\cloud-view.cpp" />
     <ClCompile Include="src\ui\create-repo-dialog.cpp" />
     <ClCompile Include="src\ui\download-repo-dialog.cpp" />
+    <ClCompile Include="src\ui\selective-sync-dialog.cpp" />
+    <ClInclude Include="src\ui\selective-sync-dialog.h" />
     <ClCompile Include="src\ui\event-details-dialog.cpp" />
     <ClCompile Include="src\ui\event-details-tree.cpp" />
     <ClCompile Include="src\ui\events-list-view.cpp" />
@@ -297,6 +309,11 @@
     <ClCompile Include="src\ui\login-dialog.cpp" />
     <ClCompile Include="src\ui\logout-view.cpp" />
     <ClCompile Include="src\ui\main-window.cpp" />
+    <ClCompile Include="src\ui\server-activity-view.cpp" />
+    <ClCompile Include="src\ui\cloud-folder.cpp" />
+    <ClCompile Include="src\ui\glass-main-view.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="src\ui\private-share-dialog.cpp" />
     <ClCompile Include="src\ui\proxy-style.cpp" />
     <ClCompile Include="src\ui\repo-detail-dialog.cpp" />
@@ -337,6 +354,7 @@
     <ClCompile Include="src\utils\translate-commit-desc.cpp" />
     <ClCompile Include="src\utils\uninstall-helpers.cpp" />
     <ClCompile Include="src\utils\utils-win.cpp" />
+    <ClCompile Include="src\utils\explorer-navigation.cpp" />
     <ClCompile Include="src\utils\utils.cpp" />
     <ClCompile Include="third_party\QtAwesome\QtAwesome.cpp" />
   </ItemGroup>
@@ -393,13 +411,13 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>SEAFILE_CLIENT_VERSION=9.0.22;HAVE_SHIBBOLETH_SUPPORT;SEAFILE_CLIENT_HAS_CRASH_REPORTER;WIN32_LEAN_AND_MEAN;QUAZIP_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\libsearpc\lib;$(ProjectDir)..\seafile;$(ProjectDir)..\breakpad\src;$(ProjectDir)third_party\quazip;$(ProjectDir)third_party\QtAwesome;$(ProjectDir)third_party\WinSparkle-0.5.3\include;$(ProjectDir)src;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>SEAFILE_CLIENT_VERSION=9.0.22;HAVE_SHIBBOLETH_SUPPORT;WIN32_LEAN_AND_MEAN;QUAZIP_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)vcpkg_installed\x64-windows\include;$(ProjectDir)vcpkg_installed\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\lib\glib-2.0\include;$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\libsearpc\lib;$(ProjectDir)..\seafile;$(ProjectDir)..\breakpad\src;$(ProjectDir)third_party\quazip;$(ProjectDir)third_party\QtAwesome;$(ProjectDir)third_party\WinSparkle-0.5.3\include;$(ProjectDir)src;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>wininet.lib;urlmon.lib;psapi.lib;ws2_32.lib;shlwapi.lib;mpr.lib;crypt32.lib;libsearpc.lib;quazip.lib;common.lib;crash_generation_client.lib;exception_handler.lib;rpcrt4.lib;onecoreuap.lib;onecore.lib;winspool.lib;cldapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(ProjectDir)third_party\WinSparkle-0.5.3\x64\Release;$(ProjectDir)..\libsearpc\x64\Release\;$(ProjectDir)third_party\quazip\x64\Release\;$(ProjectDir)..\breakpad\src\client\windows\Release\lib\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>glib-2.0.lib;gobject-2.0.lib;gio-2.0.lib;jansson.lib;sqlite3.lib;libssl.lib;libcrypto.lib;z.lib;wininet.lib;urlmon.lib;psapi.lib;ws2_32.lib;shlwapi.lib;mpr.lib;crypt32.lib;libsearpc.lib;quazip.lib;rpcrt4.lib;onecoreuap.lib;onecore.lib;winspool.lib;cldapi.lib;dwmapi.lib;advapi32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ProjectDir)vcpkg_installed\x64-windows\lib;$(ProjectDir)..\libsearpc\x64\Release;$(ProjectDir)third_party\quazip\x64\Release;$(ProjectDir)third_party\WinSparkle-0.5.3\x64\Release;$(ProjectDir)..\libsearpc\x64\Release\;$(ProjectDir)third_party\quazip\x64\Release\;$(ProjectDir)..\breakpad\src\client\windows\Release\lib\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
     <PreBuildEvent>
       <Command>set FolderName=$(ProjectDir)i18n\
@@ -415,8 +433,8 @@ for /f "delims=. " %%a in ('dir /b /a-d /o-d "%FolderName%\*.ts"') do (
       <PreprocessorDefinitions>SEAFILE_CLIENT_VERSION=9.0.22;HAVE_SHIBBOLETH_SUPPORT;WIN32_LEAN_AND_MEAN;QUAZIP_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
-      <AdditionalLibraryDirectories>$(ProjectDir)third_party\WinSparkle-0.5.3\x64\Release;$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>wininet.lib;urlmon.lib;psapi.lib;ws2_32.lib;shlwapi.lib;mpr.lib;crypt32.lib;libsearpc.lib;quazip.lib;rpcrt4.lib;onecoreuap.lib;onecore.lib;winspool.lib;cldapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ProjectDir)vcpkg_installed\x64-windows\debug\lib;$(ProjectDir)third_party\quazip\x64\Debug;$(ProjectDir)..\libsearpc\x64\Debug;$(ProjectDir)third_party\WinSparkle-0.5.3\x64\Release;$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>glib-2.0.lib;gobject-2.0.lib;gio-2.0.lib;jansson_d.lib;sqlite3.lib;libssl.lib;libcrypto.lib;zd.lib;wininet.lib;urlmon.lib;psapi.lib;ws2_32.lib;shlwapi.lib;mpr.lib;crypt32.lib;libsearpc.lib;quazip.lib;rpcrt4.lib;onecoreuap.lib;onecore.lib;winspool.lib;cldapi.lib;dwmapi.lib;advapi32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="QtSettings">
@@ -465,6 +483,9 @@ for /f "delims=. " %%a in ('dir /b /a-d /o-d "%FolderName%\*.ts"') do (
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
+  <Target Name="CopyInstalledSeafileIcon" AfterTargets="Build" Condition="'$(TargetExt)' == '.exe'">
+    <Copy SourceFiles="$(ProjectDir)images\sea.ico" DestinationFiles="$(TargetDir)sea.ico" SkipUnchangedFiles="true" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">
     <Import Project="$(QtMsBuild)\qt.targets" />

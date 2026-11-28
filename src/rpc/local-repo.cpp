@@ -55,6 +55,7 @@ LocalRepo LocalRepo::fromGObject(GObject *obj)
 }
 
 void LocalRepo::setSyncState(const QString &state, const int error) {
+    sync_error_code = error;
     if (state == "synchronized") {
         sync_state_str = QObject::tr("synchronized");
         sync_state = SYNC_STATE_DONE;

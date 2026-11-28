@@ -25,6 +25,8 @@ public:
     explicit ReposTab(QWidget *parent=0);
 
     std::vector<QAction*> getToolBarActions();
+    RepoTreeModel* libraryModel() const { return repos_model_; }
+    bool showLibraryMenu(const QString& repo_id, const QPoint& global_pos);
 
 public slots:
     void refresh();

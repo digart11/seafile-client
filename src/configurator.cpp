@@ -3,11 +3,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QDebug>
 #include <QList>
 #include <QMessageBox>
 #include <QSettings>
+#include <QStandardPaths>
 
 #include "utils/utils.h"
 #include "utils/file-utils.h"
@@ -21,6 +23,7 @@
 #endif
 
 #include "configurator.h"
+#include "sync-paths.h"
 
 
 namespace {
@@ -38,6 +41,37 @@ inline QString getPreconfigureDirectory()
 {
     return expandVars(expandUser(seafApplet->readPreconfigureEntry(kPreconfigureDirectory).toString()));
 }
+
+#if defined(Q_OS_WIN32)
+bool restoreIndependentWorktree(const QString& configDir,
+                                const QString& dataDir,
+                                QString* worktree)
+{
+    QFile file(QDir(configDir).filePath("worktree.ini"));
+
+    if (!file.exists())
+        return false;
+
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        seafApplet->warningBox(QObject::tr("Could not read the configured synchronization location."));
+        exit(1);
+    }
+
+    const QString stored = QString::fromUtf8(file.readAll()).trimmed();
+    const QString root = SyncPaths::resolved(stored);
+
+    if (root.isEmpty() || !QFileInfo(stored).isAbsolute() ||
+        !QFileInfo(root).isDir() || QDir(root).isRoot() ||
+        SyncPaths::overlaps(root, SyncPaths::resolved(dataDir)) ||
+        SyncPaths::overlaps(root, SyncPaths::resolved(configDir))) {
+        seafApplet->warningBox(QObject::tr("The configured synchronization folder is unavailable or conflicts with internal storage."));
+        exit(1);
+    }
+
+    *worktree = root;
+    return true;
+}
+#endif
 
 } // namespace
 
@@ -102,6 +136,65 @@ void Configurator::initSeafile()
         onSeafileDirSet(seafile_dir);
         return;
     }
+#if defined(Q_OS_WIN32)
+    // Initialize private daemon storage without asking the user.
+    // Actual library destinations are selected after account login.
+    const QString base = QStandardPaths::writableLocation(
+        QStandardPaths::GenericDataLocation);
+
+    if (base.isEmpty()) {
+        seafApplet->errorAndExit(tr("Could not locate local application storage."));
+        return;
+    }
+
+    const QString data = SyncPaths::resolved(
+        QDir(base).filePath("Seafile/daemon-data"));
+
+    const QString root = SyncPaths::resolved(
+        QDir::home().filePath("Seafile"));
+
+    const QString config = SyncPaths::resolved(ccnet_dir_);
+
+    if (data.isEmpty() || root.isEmpty() || config.isEmpty() ||
+        SyncPaths::overlaps(root, data) ||
+        SyncPaths::overlaps(root, config) ||
+        SyncPaths::overlaps(data, config)) {
+        seafApplet->errorAndExit(tr("Internal storage locations conflict."));
+        return;
+    }
+
+    const QString worktreeFile =
+        QDir(ccnet_dir_).filePath("worktree.ini");
+
+    if (QFileInfo::exists(worktreeFile) ||
+        (QFileInfo(data).isDir() &&
+         !QDir(data).entryList(QDir::AllEntries | QDir::Hidden |
+                              QDir::System | QDir::NoDotAndDotDot).isEmpty())) {
+        seafApplet->errorAndExit(
+            tr("Existing Seafile initialization data was detected. Restore the original configuration before continuing."));
+        return;
+    }
+
+    if (!QDir().mkpath(data) || !QDir().mkpath(root)) {
+        seafApplet->errorAndExit(tr("Could not initialize Seafile storage."));
+        return;
+    }
+
+    QSaveFile worktree(worktreeFile);
+    const QByteArray encoded = root.toUtf8();
+
+    if (!worktree.open(QIODevice::WriteOnly) ||
+        worktree.write(encoded) != encoded.size() ||
+        !worktree.commit()) {
+        seafApplet->errorAndExit(tr("Could not save the default synchronization location."));
+        return;
+    }
+
+    first_use_ = true;
+    onSeafileDirSet(data);
+    return;
+#endif
+
     InitSeafileDialog dialog;
     connect(&dialog, SIGNAL(seafileDirSet(const QString&)),
             this, SLOT(onSeafileDirSet(const QString&)));
@@ -117,13 +210,13 @@ void Configurator::initSeafile()
 void Configurator::onSeafileDirSet(const QString& path)
 {
     // Write seafile dir to <ccnet dir>/seafile.ini
-    QFile seafile_ini(QDir(ccnet_dir_).filePath("seafile.ini"));
-
-    if (!seafile_ini.open(QIODevice::WriteOnly)) {
-        return;
+    QSaveFile seafile_ini(QDir(ccnet_dir_).filePath("seafile.ini"));
+    const QByteArray encoded = path.toUtf8();
+    if (!seafile_ini.open(QIODevice::WriteOnly) ||
+        seafile_ini.write(encoded) != encoded.size() || !seafile_ini.commit()) {
+        seafApplet->warningBox(tr("Could not save the synchronization location in %1.").arg(seafile_ini.fileName()));
+        exit(1);
     }
-
-    seafile_ini.write(path.toUtf8().data());
 
     seafile_dir_ = path;
 
@@ -132,37 +225,20 @@ void Configurator::onSeafileDirSet(const QString& path)
     d.cdUp();
     worktree_ = d.absolutePath();
 
+#if defined(Q_OS_WIN32)
+    restoreIndependentWorktree(ccnet_dir_, seafile_dir_, &worktree_);
+#endif
+
     setSeafileDirAttributes();
 }
 
 void Configurator::setSeafileDirAttributes()
 {
 #if defined(Q_OS_WIN32)
-    std::wstring seafdir = seafile_dir_.toStdWString();
-
-    // Make seafile-data folder hidden
-    SetFileAttributesW (seafdir.c_str(),
-                        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
-
-    // Set seafdir folder icon.
-    SetFileAttributesW (worktree_.toStdWString().c_str(), FILE_ATTRIBUTE_SYSTEM);
-    QString desktop_ini_path = QDir(worktree_).filePath("Desktop.ini");
-    QFile desktop_ini(desktop_ini_path);
-
-    if (!desktop_ini.open(QIODevice::WriteOnly |  QIODevice::Text)) {
-        return;
-    }
-
-    // QString icon_path = QDir(QCoreApplication::applicationDirPath()).filePath("seafdir.ico");
-
-    // QTextStream out(&desktop_ini);
-    // out << "[.ShellClassInfo]\n";
-    // out << QString("IconFile=%1\n").arg(icon_path);
-    // out << "IconIndex=0\n";
-
-    // // Make the "Desktop.ini" file hidden.
-    // SetFileAttributesW (desktop_ini_path.toStdWString().c_str(),
-    //                     FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+    const std::wstring data = QDir::toNativeSeparators(seafile_dir_).toStdWString();
+    const DWORD attributes = GetFileAttributesW(data.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES)
+        SetFileAttributesW(data.c_str(), attributes | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
 #endif
 }
 
@@ -175,8 +251,15 @@ void Configurator::validateExistingConfig()
     }
 
     if (readSeafileIni(&seafile_dir_) < 0 || !QDir(seafile_dir_).exists()) {
+#ifdef Q_OS_WIN
+        seafApplet->warningBox(tr("The configured Seafile data folder is unavailable. "
+                                 "Reconnect its drive or restore access, then restart Seafile.\n%1")
+                                   .arg(QDir::toNativeSeparators(seafile_dir_)));
+        exit(1);
+#else
         initSeafile();
         return;
+#endif
     }
 
     QDir d(seafile_dir_);
@@ -191,6 +274,10 @@ void Configurator::validateExistingConfig()
 
     d.cdUp();
     worktree_ = d.absolutePath();
+
+#if defined(Q_OS_WIN32)
+    restoreIndependentWorktree(ccnet_dir_, seafile_dir_, &worktree_);
+#endif
 }
 
 int Configurator::readSeafileIni(QString *content)
@@ -224,7 +311,7 @@ int Configurator::readSeafileIni(QString *content)
 
     *content = input.readLine();
 
-    return 0;
+    return content->isEmpty() ? -1 : 0;
 }
 
 void Configurator::installCustomUrlHandler()

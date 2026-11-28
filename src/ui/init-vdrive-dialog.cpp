@@ -10,8 +10,7 @@
 
 #include "seafile-applet.h"
 #include "utils/utils.h"
-#include "configurator.h"
-#include "settings-mgr.h"
+#include "selective-sync-dialog.h"
 #include "api/requests.h"
 #include "api/api-error.h"
 #include "rpc/rpc-client.h"
@@ -37,21 +36,19 @@ InitVirtualDriveDialog::InitVirtualDriveDialog(const Account& account, QWidget *
     setWindowIcon(QIcon(":/images/seafile.png"));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
-    mStatusText->setText(
-        tr("%1 organizes files by libraries.\nDo you like to download your "
-           "default library?").arg(getBrand()));
+    mStatusText->setText(tr("Checking your default library..."));
     setStatusIcon(":/images/download-48.png");
 
     create_default_repo_req_ = NULL;
-    download_default_repo_req_ = NULL;
-
     check_download_timer_ = NULL;
-    connect(mYesBtn, SIGNAL(clicked()), this, SLOT(start()));
     connect(mNoBtn, SIGNAL(clicked()), this, SLOT(onCancel()));
+    mYesBtn->hide();
+    mNoBtn->hide();
 
     mRunInBackgroundBtn->setVisible(false);
     mFinishBtn->setVisible(false);
     mOpenBtn->setVisible(false);
+    QTimer::singleShot(0, this, &InitVirtualDriveDialog::start);
 }
 
 void InitVirtualDriveDialog::start()
@@ -111,21 +108,25 @@ void InitVirtualDriveDialog::startDownload(const QString& repo_id)
         return;
     }
 
-    download_default_repo_req_ = new DownloadRepoRequest(account_, repo_id, false);
-
-    connect(download_default_repo_req_, SIGNAL(success(const RepoDownloadInfo&)),
-            this, SLOT(onDownloadRepoSuccess(const RepoDownloadInfo&)));
-
-    connect(download_default_repo_req_, SIGNAL(failed(const ApiError&)),
-            this, SLOT(onDownloadRepoFailure(const ApiError&)));
-
-    download_default_repo_req_->send();
+    auto* request = new GetRepoRequest(account_, repo_id);
+    connect(request, &GetRepoRequest::success, this, &InitVirtualDriveDialog::onDefaultRepoDetails);
+    connect(request, &GetRepoRequest::failed, this, &InitVirtualDriveDialog::onDownloadRepoFailure);
+    request->send();
 }
 
 void InitVirtualDriveDialog::onGetDefaultRepoSuccess(bool exists, const QString& repo_id)
 {
     if (!exists) {
-        createDefaultRepo();
+        setStatusText(tr("This account has no default library. Create one to set up synchronization."));
+        mYesBtn->setText(tr("Create default library"));
+        mNoBtn->setText(tr("Cancel"));
+        mYesBtn->show();
+        mNoBtn->show();
+        connect(mYesBtn, &QPushButton::clicked, this, [this] {
+            mYesBtn->hide();
+            mNoBtn->hide();
+            createDefaultRepo();
+        });
     } else {
         startDownload(repo_id);
     }
@@ -157,32 +158,29 @@ void InitVirtualDriveDialog::onCreateDefaultRepoFailure(const ApiError& error)
     }
 }
 
-void InitVirtualDriveDialog::onDownloadRepoSuccess(const RepoDownloadInfo& info)
+void InitVirtualDriveDialog::onDefaultRepoDetails(const ServerRepo& repo)
 {
-    int ret;
-    QString worktree = seafApplet->configurator()->worktreeDir();
-    QString error;
-
-    ret = seafApplet->rpcClient()->downloadRepo(info.repo_id,
-                                                info.repo_version, info.repo_name,
-                                                worktree, info.token,
-                                                QString(), info.magic,
-                                                info.email, info.random_key,
-                                                info.enc_version, info.more_info,
-                                                &error);
-
-    if (ret < 0) {
-        fail(tr("Failed to download default library:\n %1").arg(error));
-    } else {
-        check_download_timer_ = new QTimer(this);
-        connect(check_download_timer_, SIGNAL(timeout()), this, SLOT(checkDownloadProgress()));
-        check_download_timer_->start(kCheckDownloadInterval);
-
-        setStatusText(tr("Downloading default library..."));
-
-        mRunInBackgroundBtn->setVisible(true);
-        connect(mRunInBackgroundBtn, SIGNAL(clicked()), this, SLOT(hide()));
+    if (repo.id != default_repo_id_ || repo.name.isEmpty()) {
+        fail(tr("Could not read the default library details."));
+        return;
     }
+    const auto result = startLibrarySync(account_, repo, this);
+    if (result == LibrarySyncResult::Cancelled) {
+        reject();
+        return;
+    }
+    if (result == LibrarySyncResult::SelectedFoldersQueued) {
+        accept();
+        return;
+    }
+
+    check_download_timer_ = new QTimer(this);
+    connect(check_download_timer_, SIGNAL(timeout()), this, SLOT(checkDownloadProgress()));
+    check_download_timer_->start(kCheckDownloadInterval);
+
+    setStatusText(tr("Downloading default library..."));
+    mRunInBackgroundBtn->setVisible(true);
+    connect(mRunInBackgroundBtn, SIGNAL(clicked()), this, SLOT(hide()));
 }
 
 void InitVirtualDriveDialog::onDownloadRepoFailure(const ApiError& error)

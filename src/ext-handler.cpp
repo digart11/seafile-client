@@ -23,7 +23,9 @@
 #include "filebrowser/uploadlink-dialog.h"
 #include "ui/private-share-dialog.h"
 #include "rpc/rpc-client.h"
+#include "rpc/clone-task.h"
 #include "repo-service.h"
+#include "connection-state.h"
 #include "api/api-error.h"
 #include "seafile-applet.h"
 #include "daemon-mgr.h"
@@ -141,6 +143,82 @@ QString repoStatus(const LocalRepo& repo)
     return status;
 }
 
+bool networkSyncError(int error)
+{
+    return error == SYNC_ERROR_ID_NETWORK || error == SYNC_ERROR_ID_RESOLVE_PROXY ||
+        error == SYNC_ERROR_ID_RESOLVE_HOST || error == SYNC_ERROR_ID_CONNECT ||
+        error == SYNC_ERROR_ID_TX_TIMEOUT;
+}
+
+SelectiveOverlay::Status selectiveRepoStatus(const LocalRepo& repo)
+{
+    using Status = SelectiveOverlay::Status;
+    if (!repo.isValid())
+        return Status::Disconnected;
+    if (repo.worktree_invalid || networkSyncError(repo.sync_error_code))
+        return Status::Offline;
+    if (repo.sync_state == LocalRepo::SYNC_STATE_ERROR || repo.sync_error_code != SYNC_ERROR_ID_NO_ERROR)
+        return Status::Error;
+    if (!repo.auto_sync)
+        return Status::Paused;
+    switch (repo.sync_state) {
+    case LocalRepo::SYNC_STATE_DONE: return Status::Synced;
+    case LocalRepo::SYNC_STATE_ING:
+    case LocalRepo::SYNC_STATE_INIT: return Status::Syncing;
+    default: return Status::Waiting;
+    }
+}
+
+bool readSelectiveJobs(SeafileRpcClient* rpc, const SelectiveOverlay::Root& root,
+                       const std::vector<CloneTask>& tasks, SelectiveOverlay::Status* status,
+                       QStringList* registeredWorktrees)
+{
+    using namespace SelectiveOverlay;
+    *status = Status::Disconnected;
+    LocalRepo whole;
+    if (rpc->readOverlayRepo(root.parentId, &whole, false) < 0)
+        return false;
+    if (whole.isValid())
+        return true;
+
+    QMap<QString, const CloneTask*> queued;
+    for (const auto& task : tasks) {
+        if (!task.isDisplayable())
+            continue;
+        if (task.repo_id == root.parentId && task.state != "error")
+            return true;
+        if (root.children.contains(task.repo_id))
+            queued.insert(task.repo_id, &task);
+    }
+    for (auto it = root.children.cbegin(); it != root.children.cend(); ++it) {
+        const CloneTask* task = queued.value(it.key());
+        if (task && matchesWorktree(it.value(), task->worktree)) {
+            const Status pending = task->state != "error" ? Status::Syncing
+                : networkSyncError(task->error_code) ? Status::Offline : Status::Error;
+            *status = aggregate(*status, pending);
+            continue;
+        }
+
+        LocalRepo child;
+        if (rpc->readOverlayRepo(it.key(), &child, true) < 0)
+            return false;
+        if (child.isValid() && matchesWorktree(it.value(), child.worktree)) {
+            *status = aggregate(*status, selectiveRepoStatus(child));
+            registeredWorktrees->append(it.value());
+        }
+    }
+    return true;
+}
+
+void notifySelectivePaths(const QSet<QString>& paths)
+{
+    for (const auto& path : paths) {
+        const QString native = QDir::toNativeSeparators(path);
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                       reinterpret_cast<LPCWSTR>(native.utf16()), nullptr);
+    }
+}
+
 QString translateHttpErrorCode(const ApiError& error, const QString& req_type) {
     QString error_msg;
     if ( error.httpErrorCode() == 400 ) {
@@ -194,9 +272,130 @@ SeafileExtensionHandler::SeafileExtensionHandler()
 
 void SeafileExtensionHandler::start()
 {
+    auto* cache = ReposInfoCache::instance();
+    cache->start();
+    auto* service = RepoService::instance();
+    connect(service, &RepoService::selectiveOverlayMappingsChanged,
+            this, &SeafileExtensionHandler::refreshSelectiveOverlayRoots);
+    connect(service, &RepoService::localRepoSnapshotObserved,
+            this, &SeafileExtensionHandler::onLocalRepoSnapshotObserved);
+    connect(seafApplet->accountManager(), &AccountManager::accountsChanged,
+            this, &SeafileExtensionHandler::refreshSelectiveOverlayRoots);
+    connect(ConnectionState::instance(), &ConnectionState::changed,
+            this, &SeafileExtensionHandler::refreshSelectiveOverlayConnectivity);
+    const auto refreshAfterDaemonChange = [cache] {
+        notifySelectivePaths(cache->selectiveOverlayPaths());
+    };
+    connect(seafApplet->settingsManager(), &SettingsManager::autoSyncChanged, this, refreshAfterDaemonChange);
+    connect(seafApplet->daemonManager(), &DaemonManager::daemonDead, this, refreshAfterDaemonChange);
+    connect(seafApplet->daemonManager(), &DaemonManager::daemonRestarted, this, [this, refreshAfterDaemonChange] {
+        connectSelectiveOverlayRpc();
+        refreshAfterDaemonChange();
+    });
+    connectSelectiveOverlayRpc();
+    refreshSelectiveOverlayConnectivity();
     listener_thread_->start();
-    ReposInfoCache::instance()->start();
     started_ = true;
+    refreshSelectiveOverlayRoots();
+}
+
+void SeafileExtensionHandler::connectSelectiveOverlayRpc()
+{
+    auto* rpc = seafApplet->rpcClient();
+    connect(rpc, &SeafileRpcClient::localRepoObserved,
+            this, &SeafileExtensionHandler::onLocalRepoStateObserved);
+    connect(rpc, &SeafileRpcClient::cloneTasksObserved,
+            this, &SeafileExtensionHandler::onCloneTasksObserved);
+    connect(rpc, &SeafileRpcClient::localRepoDisconnected, this, [this](const QString& repoId) {
+        onLocalRepoStateObserved(repoId, LocalRepo());
+    });
+}
+
+void SeafileExtensionHandler::refreshSelectiveOverlayRoots()
+{
+    auto* cache = ReposInfoCache::instance();
+    notifySelectivePaths(cache->setSelectiveOverlayRoots(RepoService::instance()->selectiveOverlayRoots()));
+}
+
+void SeafileExtensionHandler::refreshSelectiveOverlayConnectivity()
+{
+    QSet<QString> offline;
+    auto* connection = ConnectionState::instance();
+    for (const auto& account : seafApplet->accountManager()->accounts()) {
+        if (connection->state(account) == ConnectionState::Offline) {
+            offline.insert(SelectiveOverlay::accountKey(account.serverUrl.toEncoded(), account.username.toUtf8()));
+        }
+    }
+    notifySelectivePaths(ReposInfoCache::instance()->setSelectiveOfflineAccounts(offline));
+}
+
+void SeafileExtensionHandler::notifySelectiveRepoChanged(const QString& repoId)
+{
+    if (started_ && !repoId.isEmpty())
+        notifySelectivePaths(ReposInfoCache::instance()->selectiveOverlayPaths(repoId));
+}
+
+void SeafileExtensionHandler::onLocalRepoStateObserved(const QString& repoId, const LocalRepo& repo)
+{
+    const auto paths = ReposInfoCache::instance()->selectiveOverlayPaths(repoId);
+    if (paths.isEmpty())
+        return;
+
+    const int status = static_cast<int>(selectiveRepoStatus(repo));
+    if (selective_repo_status_.value(repoId, -1) == status)
+        return;
+    selective_repo_status_.insert(repoId, status);
+    notifySelectivePaths(paths);
+}
+
+void SeafileExtensionHandler::onLocalRepoSnapshotObserved(const std::vector<LocalRepo>& repos)
+{
+    auto* cache = ReposInfoCache::instance();
+    const auto roots = cache->selectiveOverlayRoots();
+    QSet<QString> ids;
+    for (const auto& root : roots) {
+        ids.insert(root.parentId);
+        for (auto it = root.children.cbegin(); it != root.children.cend(); ++it)
+            ids.insert(it.key());
+    }
+    QHash<QString, QString> worktrees;
+    QSet<QString> paths;
+    for (const auto& repo : repos) {
+        if (!ids.contains(repo.id))
+            continue;
+        const QString path = repo.worktree_invalid ? QString() : repo.worktree;
+        worktrees.insert(repo.id, path);
+        if (!selective_worktrees_.contains(repo.id) || selective_worktrees_.value(repo.id) != path)
+            paths.unite(cache->selectiveOverlayPaths(repo.id));
+    }
+    for (auto it = selective_worktrees_.cbegin(); it != selective_worktrees_.cend(); ++it) {
+        if (!worktrees.contains(it.key()))
+            paths.unite(cache->selectiveOverlayPaths(it.key()));
+    }
+    selective_worktrees_ = worktrees;
+    notifySelectivePaths(paths);
+}
+
+void SeafileExtensionHandler::onCloneTasksObserved(const std::vector<CloneTask>& tasks)
+{
+    auto* cache = ReposInfoCache::instance();
+    QHash<QString, QString> states;
+    QSet<QString> paths;
+    for (const auto& task : tasks) {
+        const auto targets = cache->selectiveOverlayPaths(task.repo_id);
+        if (!task.isDisplayable() || targets.isEmpty())
+            continue;
+        const QString status = task.state == "error" ? QString::number(task.error_code) : QStringLiteral("syncing");
+        states.insert(task.repo_id, status);
+        if (selective_clone_status_.value(task.repo_id) != status)
+            paths.unite(targets);
+    }
+    for (auto it = selective_clone_status_.cbegin(); it != selective_clone_status_.cend(); ++it) {
+        if (!states.contains(it.key()))
+            paths.unite(cache->selectiveOverlayPaths(it.key()));
+    }
+    selective_clone_status_ = states;
+    notifySelectivePaths(paths);
 }
 
 void SeafileExtensionHandler::stop()
@@ -658,6 +857,21 @@ QString ExtCommandsHandler::handleListRepos(const QStringList& args)
         infos << fields.join("\t");
     }
 
+    if (args.value(1) == SelectiveOverlay::protocol) {
+        // Overlay-only routes use the existing IPC framing. Native entries
+        // precede them so a real worktree owns any overlapping path.
+        QSet<QString> routes;
+        for (const auto& root : ReposInfoCache::instance()->selectiveOverlayRoots()) {
+            const QString route = SelectiveOverlay::routeId(root.path);
+            if (routes.contains(route))
+                continue;
+            routes.insert(route);
+            infos << QStringList{route, QStringLiteral("Selective sync"), root.path,
+                                 QStringLiteral("normal"), QStringLiteral("file-lock-unsupported"),
+                                 QStringLiteral("private-share-unsupported"),
+                                 QStringLiteral("internal-link-unsupported")}.join('\t');
+        }
+    }
     return infos.join("\n");
 }
 
@@ -670,6 +884,11 @@ QString ExtCommandsHandler::handleGetFileStatus(const QStringList& args)
     QString repo_id = args[0];
     QString path_in_repo = args[1];
     bool isdir = args[2] == "true";
+    if (repo_id.startsWith(SelectiveOverlay::idPrefix)) {
+        return SelectiveOverlay::acceptsStatusRequest(path_in_repo, isdir)
+            ? ReposInfoCache::instance()->getSelectiveOverlayStatus(repo_id)
+            : QStringLiteral("none");
+    }
     if (repo_id.length() != 36) {
         return "";
     }
@@ -808,6 +1027,8 @@ void ReposInfoCache::onDaemonRestarted()
     }
     rpc_client_ = new SeafileRpcClient();
     rpc_client_->tryConnectDaemon();
+    cache_ts_ = 0;
+    cached_info_.clear();
 }
 
 
@@ -852,4 +1073,120 @@ bool ReposInfoCache::getRepoFileStatus(const QString& repo_id,
 {
     QMutexLocker lock(&rpc_client_mutex_);
     return rpc_client_->getRepoFileStatus(repo_id, path_in_repo, isdir, status) == 0;
+}
+
+QMap<QString, SelectiveOverlay::Root> ReposInfoCache::selectiveOverlayRoots()
+{
+    QMutexLocker lock(&selective_overlay_mutex_);
+    return selective_roots_;
+}
+
+QSet<QString> ReposInfoCache::setSelectiveOverlayRoots(const QMap<QString, SelectiveOverlay::Root>& roots)
+{
+    QMutexLocker lock(&selective_overlay_mutex_);
+    QSet<QString> changed;
+    for (const auto& root : selective_roots_) {
+        if (!(roots.value(root.id) == root))
+            changed.insert(root.path);
+    }
+    for (const auto& root : roots) {
+        if (!(selective_roots_.value(root.id) == root))
+            changed.insert(root.path);
+    }
+    selective_roots_ = roots;
+    roots_by_repo_.clear();
+    roots_by_route_.clear();
+    for (const auto& root : roots) {
+        roots_by_route_[SelectiveOverlay::routeId(root.path)].append(root);
+        roots_by_repo_[root.parentId].insert(root.path);
+        for (auto it = root.children.cbegin(); it != root.children.cend(); ++it)
+            roots_by_repo_[it.key()].insert(root.path);
+    }
+    return changed;
+}
+
+QSet<QString> ReposInfoCache::setSelectiveOfflineAccounts(const QSet<QString>& accounts)
+{
+    QMutexLocker lock(&selective_overlay_mutex_);
+    QSet<QString> changed;
+    for (const auto& root : selective_roots_) {
+        if (offline_accounts_.contains(root.account) != accounts.contains(root.account))
+            changed.insert(root.path);
+    }
+    offline_accounts_ = accounts;
+    return changed;
+}
+
+QSet<QString> ReposInfoCache::selectiveOverlayPaths(const QString& repoId)
+{
+    QMutexLocker lock(&selective_overlay_mutex_);
+    if (!repoId.isEmpty())
+        return roots_by_repo_.value(repoId);
+    QSet<QString> paths;
+    for (const auto& root : selective_roots_)
+        paths.insert(root.path);
+    return paths;
+}
+
+QString ReposInfoCache::getSelectiveOverlayStatus(const QString& id)
+{
+    using namespace SelectiveOverlay;
+    QList<Root> candidates;
+    {
+        QMutexLocker lock(&selective_overlay_mutex_);
+        candidates = roots_by_route_.value(id);
+    }
+    if (candidates.isEmpty())
+        return ipcStatus(Status::Disconnected);
+
+    Status status = Status::Disconnected;
+    Root active;
+    QStringList activeWorktrees;
+    {
+        QMutexLocker lock(&rpc_client_mutex_);
+        std::vector<CloneTask> tasks;
+        if (!rpc_client_->isConnected() || rpc_client_->getCloneTasks(&tasks, false) < 0)
+            return ipcStatus(Status::Disconnected);
+
+        // A destination can be remembered by several disconnected libraries.
+        // Resolve its current owner from native jobs before reporting status.
+        for (const auto& root : candidates) {
+            Status current;
+            QStringList worktrees;
+            if (!readSelectiveJobs(rpc_client_, root, tasks, &current, &worktrees))
+                return ipcStatus(Status::Disconnected);
+            if (current == Status::Disconnected)
+                continue;
+            if (status != Status::Disconnected)
+                return ipcStatus(Status::Disconnected);
+            status = current;
+            active = root;
+            activeWorktrees = worktrees;
+        }
+        if (status != Status::Disconnected && status < Status::Syncing) {
+            const int autoSync = rpc_client_->readOverlayAutoSync();
+            if (autoSync < 0)
+                return ipcStatus(Status::Disconnected);
+            if (!autoSync)
+                status = Status::Paused;
+        }
+    }
+
+    if (status == Status::Disconnected)
+        return ipcStatus(status);
+    // A removable worktree may be slow to stat. Release the RPC and metadata
+    // locks before checking the requested root and its registered child paths.
+    if (status < Status::Offline) {
+        activeWorktrees.append(active.path);
+        for (const auto& path : activeWorktrees) {
+            if (!QFileInfo(path).isDir()) {
+                status = Status::Offline;
+                break;
+            }
+        }
+    }
+    QMutexLocker lock(&selective_overlay_mutex_);
+    if (roots_by_route_.value(id) != candidates)
+        return ipcStatus(Status::Disconnected);
+    return ipcStatus(applyAvailability(status, !offline_accounts_.contains(active.account)));
 }

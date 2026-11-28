@@ -1,36 +1,88 @@
-## seafile-client [![Build Status](https://secure.travis-ci.org/haiwen/seafile-client.svg?branch=master)](http://travis-ci.org/haiwen/seafile-client)
+# Seafile digART Edition
 
-[Seafile](https://seafile.com) desktop client.
+A redesigned Seafile desktop client for Windows, focused on intuitive synchronization, modern appearance and seamless Windows Explorer integration.
 
-## BUILD ##
+Based on Seafile Client 9.0.22.
 
-### Prerequisites ###
+## Main interface
 
-- Qt >=5.2 required (Qt >=5.5 recommended)
-- cmake
-- [libsearpc](https://github.com/haiwen/libsearpc)
-- [seafile](https://github.com/haiwen/seafile)
+![Main dashboard](images/main.png)
 
-### INSTALL ###
+## Selective synchronization
 
-```
-cmake .
-make
-make install
-```
+![Synchronization manager](images/sync.png)
 
-### Contribute your translation
+*Folder names in the synchronization screenshot have been anonymized.*
 
-You are welcome to contribute a translation in your language.
+## Features
 
-Please submit translations via Transifex:
+### Modern interface
 
-1. Go to [https://explore.transifex.com/haiwen/seafile-client/](https://explore.transifex.com/haiwen/seafile-client/)
+- Redesigned glass-style dashboard.
+- Compact library management.
+- Consistent dark secondary windows.
+- Account storage usage and individual library sizes.
+- Recent file activity.
+- Direct access to synchronized folders.
 
-2. Click "Join this project" in the bottom right corner
+### Synchronization
 
-3. Use an email or GitHub account(recommended) to create an account
+- Unified synchronization manager.
+- Simplified first-time setup.
+- Individual local destinations for each library.
+- Full and selective folder synchronization.
+- Automatic conversion between synchronization modes.
+- Reconnection to existing local folders.
+- Disconnect synchronization without deleting local files.
 
-4. Select a language and click 'Join project'
+### Windows Explorer integration
 
-5. After you've been accepted by the project maintainer, you can submit your translations
+- Custom library folder icons.
+- Synchronization overlays for full and selective libraries.
+- Explorer navigation shortcuts.
+- Automatic library icon configuration.
+- Local desktop.ini customization excluded from synchronization.
+
+### Installation
+
+- Windows x64 installer.
+- Optional desktop shortcut.
+- Automatic startup.
+- Automatic application shutdown during uninstallation.
+- Account and synchronization settings retained when reinstalling.
+
+## Download
+
+Download the Windows x64 installer from the Releases section of this repository.
+
+## Compatibility
+
+Developed and tested on Windows 11 x64.
+
+Uses the existing Seafile server infrastructure. No customized server installation is required for the tested functionality.
+
+## Known limitations
+
+- In-place upgrades are not currently supported.
+- Paused overlay registration is not included in the installer.
+- Some dynamic overlay transitions and filesystem edge cases require further verification.
+
+## Source code
+
+Includes the customized desktop client, native synchronization daemon patch, Windows shell extension patch and installer configuration. See [BUILD.md](BUILD.md) for build information.
+
+## Credits
+
+Based on the original Seafile desktop client:
+
+https://github.com/haiwen/seafile-client
+
+Independent modifications by digART.
+
+This is an unofficial edition and is not affiliated with or endorsed by the original Seafile project.
+
+## License
+
+The desktop client retains its original Apache License 2.0.
+
+Additional components and third-party dependencies retain their respective licenses.

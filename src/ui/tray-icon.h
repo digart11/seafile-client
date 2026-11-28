@@ -7,6 +7,7 @@
 
 #include "account.h"
 #include "log-uploader.h"
+#include "settings-mgr.h"
 
 class ApiError;
 class QAction;
@@ -47,7 +48,8 @@ public:
                      const QString& commit_id = QString(),
                      const QString& previous_commit_id = QString(),
                      MessageIcon icon = Information,
-                     bool is_error_message = false);
+                     bool is_error_message = false,
+                     SettingsManager::NotificationType category = SettingsManager::NotificationOther);
 
     void setSyncErrorStatus(bool have_sync_error) {
         have_sync_errors_= have_sync_error;
@@ -58,6 +60,7 @@ public:
 public slots:
     void showSettingsWindow();
     void slotSyncErrorUpdate();
+    void showSyncErrorsDialog();
 
 private slots:
     void disableAutoSync();
@@ -80,8 +83,6 @@ private slots:
 
     // only used on windows
     void onMessageClicked();
-
-    void showSyncErrorsDialog();
 
 private:
     Q_DISABLE_COPY(SeafileTrayIcon)
@@ -123,6 +124,8 @@ private:
     int nth_trayicon_;
     int rotate_counter_;
     bool auto_sync_;
+    bool daemon_available_ = true;
+    bool daemon_state_hooks_installed_ = false;
 
     TrayState state_;
 
@@ -140,6 +143,8 @@ private:
         QString repo_id;
         QString commit_id;
         QString previous_commit_id;
+        bool is_error_message = false;
+        SettingsManager::NotificationType category = SettingsManager::NotificationOther;
     };
 
     // Use a queue to gurantee each tray notification message would be

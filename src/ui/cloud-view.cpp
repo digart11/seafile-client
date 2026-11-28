@@ -10,6 +10,7 @@
 #include "account-view.h"
 #include "activities-tab.h"
 #include "clone-tasks-dialog.h"
+#include "cloud-folder.h"
 #include "create-repo-dialog.h"
 #include "customization-service.h"
 #include "main-window.h"
@@ -246,19 +247,25 @@ void CloudView::setupFooter()
 void CloudView::chooseFolderToSync()
 {
     QString msg = tr("Please Choose a folder to sync");
-#if defined(Q_OS_WIN32)
-    QString parent_dir = "C:\\";
-#else
-    QString parent_dir = QDir::homePath();
-#endif
     QString dir = QFileDialog::getExistingDirectory(
-        this, msg, parent_dir,
+        this, msg, CloudFolder::defaultSyncParent(),
         QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
     if (dir.isEmpty()) {
         return;
     }
 
     showCreateRepoDialog(dir);
+}
+
+void CloudView::createLibraryFromFolder(const QString& path)
+{
+    const Account account = seafApplet->accountManager()->currentAccount();
+    if (!account.isValid() || account.hasDisableSyncWithAnyFolder() ||
+        !QFileInfo(path).isDir()) {
+        return;
+    }
+    // The existing dialog owns validation, confirmations and library creation.
+    showCreateRepoDialog(path);
 }
 
 void CloudView::showCreateRepoDialog(const QString& path)

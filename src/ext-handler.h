@@ -6,12 +6,15 @@
 #include <QMutex>
 #include <QList>
 #include <QHash>
+#include <vector>
 
 #include <windows.h>
 
 #include "utils/singleton.h"
+#include "rpc/clone-task.h"
 #include "rpc/local-repo.h"
 #include "account.h"
+#include "selective-overlay.h"
 
 class SeafileRpcClient;
 class ExtConnectionListenerThread;
@@ -28,8 +31,14 @@ public:
     SeafileExtensionHandler();
     void start();
     void stop();
+    void notifySelectiveRepoChanged(const QString& repoId);
 
 private slots:
+    void refreshSelectiveOverlayRoots();
+    void refreshSelectiveOverlayConnectivity();
+    void onLocalRepoStateObserved(const QString& repoId, const LocalRepo& repo);
+    void onLocalRepoSnapshotObserved(const std::vector<LocalRepo>& repos);
+    void onCloneTasksObserved(const std::vector<CloneTask>& tasks);
     void onShareLinkGenerated(const QString& link);
     void onGetSharedLinkFailed(const ApiError& error);
     void onLockFileSuccess();
@@ -55,7 +64,12 @@ private slots:
     void onGetFileLockInfoFailed(const ApiError& error);
 
 private:
+    void connectSelectiveOverlayRpc();
+
     ExtConnectionListenerThread *listener_thread_;
+    QHash<QString, QString> selective_worktrees_;
+    QHash<QString, int> selective_repo_status_;
+    QHash<QString, QString> selective_clone_status_;
 
     bool started_;
 };
@@ -148,6 +162,12 @@ public:
                            bool isdir,
                            QString *status);
 
+    QMap<QString, SelectiveOverlay::Root> selectiveOverlayRoots();
+    QSet<QString> setSelectiveOverlayRoots(const QMap<QString, SelectiveOverlay::Root>& roots);
+    QSet<QString> setSelectiveOfflineAccounts(const QSet<QString>& accounts);
+    QSet<QString> selectiveOverlayPaths(const QString& repoId = {});
+    QString getSelectiveOverlayStatus(const QString& id);
+
 private slots:
     void onDaemonRestarted();
 
@@ -157,6 +177,11 @@ private:
 
     SeafileRpcClient *rpc_client_;
     QMutex rpc_client_mutex_;
+    QMutex selective_overlay_mutex_;
+    QMap<QString, SelectiveOverlay::Root> selective_roots_;
+    QHash<QString, QList<SelectiveOverlay::Root>> roots_by_route_;
+    QHash<QString, QSet<QString>> roots_by_repo_;
+    QSet<QString> offline_accounts_;
 };
 
 #endif // SEAFILE_CLIENT_EXT_HANLDER_H

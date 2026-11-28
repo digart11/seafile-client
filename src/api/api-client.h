@@ -27,6 +27,8 @@ public:
     void post(const QUrl& url, const QByteArray& body, bool is_put);
     void deleteResource(const QUrl& url, const QByteArray& body);
     void setUseCache(bool use_cache) { use_cache_ = use_cache; }
+    void cancel() { doAbort(); }
+    bool deliberatelyAborted() const { return deliberate_abort_; }
 
     const QNetworkReply* reply() const { return reply_; }
     const QByteArray replyBody() const { return reply_body_; }
@@ -63,6 +65,7 @@ private:
 
     int redirect_count_;
     bool use_cache_;
+    bool deliberate_abort_ = false;
 
     QHash<QString, QString> headers_;
 };

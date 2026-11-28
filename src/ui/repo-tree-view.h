@@ -31,6 +31,8 @@ public:
     RepoTreeView(QWidget *parent=0);
 
     std::vector<QAction*> getToolBarActions();
+    // Reuse the original permissions, action state and confirmation dialogs.
+    bool showLibraryMenu(const QString& repo_id, const QPoint& global_pos);
 
     void expand(const QModelIndex& index, bool remember=true);
     void collapse(const QModelIndex& index, bool remember=true);
@@ -85,7 +87,7 @@ private:
     QStandardItem* getRepoItem(const QModelIndex &index) const;
 
     void createActions();
-    QMenu *prepareContextMenu(const RepoItem *item);
+    QMenu *prepareContextMenu(const RepoItem *item, bool dashboard = false);
     void updateRepoActions();
 
     void showRepoItemToolTip(const RepoItem *item,

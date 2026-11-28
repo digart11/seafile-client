@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <functional>
 #include <QtGlobal>
 
 #include <QtWidgets>
@@ -16,6 +18,7 @@
 #include "rpc/rpc-client.h"
 #include "rpc/local-repo.h"
 #include "download-repo-dialog.h"
+#include "selective-sync-dialog.h"
 #include "clone-tasks-dialog.h"
 #include "repo-item.h"
 #include "repo-item-delegate.h"
@@ -165,53 +168,112 @@ void RepoTreeView::contextMenuEvent(QContextMenuEvent *event)
     menu->deleteLater();
 }
 
-QMenu* RepoTreeView::prepareContextMenu(const RepoItem *item)
+bool RepoTreeView::showLibraryMenu(const QString& repo_id, const QPoint& global_pos)
+{
+    QSortFilterProxyModel *proxy = qobject_cast<QSortFilterProxyModel*>(model());
+    RepoTreeModel *source = proxy ? qobject_cast<RepoTreeModel*>(proxy->sourceModel()) : nullptr;
+    if (!source || repo_id.isEmpty()) {
+        return false;
+    }
+    // The original model repeats libraries in categories. Select one real item
+    // using its stable repository ID, including nested group categories.
+    std::function<QModelIndex(const QModelIndex&)> find = [&](const QModelIndex& parent) -> QModelIndex {
+        for (int row = 0; row < source->rowCount(parent); ++row) {
+            const QModelIndex index = source->index(row, 0, parent);
+            QStandardItem *item = source->itemFromIndex(index);
+            if (item && item->type() == REPO_ITEM_TYPE &&
+                static_cast<RepoItem*>(item)->repo().id == repo_id) {
+                return index;
+            }
+            const QModelIndex child = find(index);
+            if (child.isValid()) return child;
+        }
+        return QModelIndex();
+    };
+    const QModelIndex source_index = find(QModelIndex());
+    const QModelIndex index = proxy->mapFromSource(source_index);
+    if (!index.isValid()) return false;
+    selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    updateRepoActions();
+    QMenu *menu = prepareContextMenu(static_cast<RepoItem*>(source->itemFromIndex(source_index)), true);
+    menu->exec(global_pos);
+    menu->deleteLater();
+    return true;
+}
+
+QMenu* RepoTreeView::prepareContextMenu(const RepoItem *item, bool dashboard)
 {
     QMenu *menu = new QMenu(this);
-    if (item->localRepo().isValid()) {
+    const Account& account = seafApplet->accountManager()->currentAccount();
+    const bool canShare = account.isPro() && account.username == item->repo().owner;
+    const bool local = item->localRepo().isValid();
+    const bool shared = item->repo().isSharedRepo();
+
+    if (local && !dashboard)
         menu->addAction(open_local_folder_action_);
-    }
-
-    if (item->repoDownloadable()) {
-        menu->addAction(download_action_);
-    }
-
     menu->addAction(view_on_web_action_);
     menu->addAction(open_in_filebrowser_action_);
-
-    if (item->repo().isSharedRepo()) {
-        menu->addAction(unshare_action_);
-    }
-
-    const Account& account = seafApplet->accountManager()->currentAccount();
-    if (account.isPro() && account.username == item->repo().owner) {
-        menu->addSeparator();
-        menu->addAction(share_repo_to_user_action_);
-        menu->addAction(share_repo_to_group_action_);
-        menu->addSeparator();
-    }
-
-    if (item->localRepo().isValid()) {
-        menu->addSeparator();
-        menu->addAction(toggle_auto_sync_action_);
-        menu->addAction(sync_now_action_);
-        menu->addAction(set_sync_interval_action_);
-        menu->addSeparator();
-    }
-
     menu->addAction(show_detail_action_);
 
+    if (!dashboard && !item->repo().isSubfolder()) {
+        menu->addSeparator();
+        auto* manageSync = menu->addAction(tr("Manage synchronization…"));
+        manageSync->setEnabled(account.isValid());
+        connect(manageSync, &QAction::triggered, this, [this, account, repo = item->repo()] {
+            const Account current = seafApplet->accountManager()->currentAccount();
+            if (current == account && current.token == account.token)
+                showSyncManager(current, this, &repo);
+            updateRepoActions();
+        });
+    }
+    if (shared || canShare || local) {
+        QMenu* tools = dashboard ? menu->addMenu(tr("Library tools")) : menu;
+        if (shared)
+            tools->addAction(unshare_action_);
+        if (canShare) {
+            tools->addAction(share_repo_to_user_action_);
+            tools->addAction(share_repo_to_group_action_);
+        }
+        if (local) {
+            tools->addAction(view_repo_sync_errors_action_);
+            tools->addAction(discard_repo_sync_errors_action_);
+        }
+        if (dashboard) {
+            const auto actions = tools->actions();
+            tools->menuAction()->setVisible(std::any_of(actions.cbegin(), actions.cend(), [](QAction* action) {
+                return action->isVisible();
+            }));
+        }
+    }
+
+    auto* advanced = menu->addMenu(tr("Advanced synchronization"));
+    if (item->repoDownloadable()) {
+        auto* legacy = advanced->addAction(tr("Legacy library setup…"));
+        connect(legacy, &QAction::triggered, this, [this, account, repo = item->repo()] {
+            const Account current = seafApplet->accountManager()->currentAccount();
+            if (current == account && current.token == account.token)
+                startLibrarySync(current, repo, this);
+            updateRepoActions();
+        });
+    } else if (!item->repo().isSubfolder() && !item->repo().isVirtual() && account.isAtLeastVersion(4, 1, 0)) {
+        auto* previous = advanced->addAction(tr("Legacy folder sync…"));
+        connect(previous, &QAction::triggered, this, [this, account, repo = item->repo()] {
+            showSelectiveSyncDialog(account, repo, this);
+            updateRepoActions();
+        });
+    }
     if (item->cloneTask().isCancelable()) {
-        menu->addAction(cancel_download_action_);
+        advanced->addAction(cancel_download_action_);
     }
-    if (item->localRepo().isValid()) {
-        menu->addAction(unsync_action_);
-        menu->addAction(resync_action_);
-
-        menu->addAction(view_repo_sync_errors_action_);
-        menu->addAction(discard_repo_sync_errors_action_);
+    if (local) {
+        advanced->addAction(toggle_auto_sync_action_);
+        advanced->addAction(sync_now_action_);
+        advanced->addAction(set_sync_interval_action_);
+        advanced->addAction(unsync_action_);
+        advanced->addAction(resync_action_);
     }
 
+    advanced->menuAction()->setVisible(!advanced->actions().isEmpty());
     return menu;
 }
 
@@ -475,9 +537,12 @@ void RepoTreeView::createActions()
 
 void RepoTreeView::downloadRepo()
 {
-    DownloadRepoDialog dialog(seafApplet->accountManager()->currentAccount(), selected_repo_, QString(), this);
-
-    dialog.exec();
+    const Account account = seafApplet->accountManager()->currentAccount();
+    const ServerRepo repo = selected_repo_;
+    if (repo.isSubfolder())
+        startLibrarySync(account, repo, this);
+    else
+        showSyncManager(account, this, &repo);
 
     updateRepoActions();
 }
@@ -507,7 +572,7 @@ void RepoTreeView::unsyncRepo()
 {
     LocalRepo repo = qvariant_cast<LocalRepo>(toggle_auto_sync_action_->data());
 
-    QString question = tr("Are you sure to unsync the library \"%1\"?").arg(repo.name);
+    QString question = tr("Stop syncing \"%1\"? Existing local and server files will be kept.").arg(repo.name);
 
     if (!seafApplet->yesOrCancelBox(question, this, false)) {
         return;
@@ -520,6 +585,7 @@ void RepoTreeView::unsyncRepoImpl(const LocalRepo& repo)
 {
     if (seafApplet->rpcClient()->unsync(repo.id) < 0) {
         seafApplet->warningBox(tr("Failed to unsync library \"%1\"").arg(repo.name), this);
+        return;
     }
     ServerRepo server_repo = RepoService::instance()->getRepo(repo.id);
     if (server_repo.isValid() && server_repo.isSubfolder())

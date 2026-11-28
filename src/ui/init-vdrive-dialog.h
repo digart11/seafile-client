@@ -21,7 +21,7 @@ private slots:
     void onGetDefaultRepoFailure(const ApiError& error);
     void onCreateDefaultRepoSuccess(const QString& repo_id);
     void onCreateDefaultRepoFailure(const ApiError& error);
-    void onDownloadRepoSuccess(const RepoDownloadInfo& info);
+    void onDefaultRepoDetails(const ServerRepo& repo);
     void onDownloadRepoFailure(const ApiError& error);
     void checkDownloadProgress();
     void start();
@@ -43,8 +43,6 @@ private:
 
     GetDefaultRepoRequest *get_default_repo_req_;
     CreateDefaultRepoRequest *create_default_repo_req_;
-    DownloadRepoRequest *download_default_repo_req_;
-
     QString default_repo_id_;
     QString default_repo_path_;
 

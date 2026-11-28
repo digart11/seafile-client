@@ -111,17 +111,25 @@ SyncErrorsDialog::SyncErrorsDialog(QWidget *parent)
     connect(label, SIGNAL(linkActivated(QString)), this, SLOT(onLinkActivated(QString)));
 
     vlayout->addWidget(stack_);
+    read_status_ = new QLabel;
+    read_status_->setWordWrap(true);
+    read_status_->setTextFormat(Qt::PlainText);
+    read_status_->setMargin(6);
+    vlayout->addWidget(read_status_);
     vlayout->addWidget(label);
 
     onModelReset();
     connect(model_, SIGNAL(modelReset()), this, SLOT(onModelReset()));
+    connect(model_, SIGNAL(availabilityChanged()), this, SLOT(onModelReset()));
 }
 
 void SyncErrorsDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    LastSyncError::instance()->cleanAllSyncErrors();
-    seafApplet->trayIcon()->setSyncErrorStatus(false);
+    if (model_->historyAvailable()) {
+        LastSyncError::instance()->cleanAllSyncErrors();
+        seafApplet->trayIcon()->setSyncErrorStatus(false);
+    }
 }
 
 void SyncErrorsDialog::closeEvent(QCloseEvent *event)
@@ -137,6 +145,10 @@ void SyncErrorsDialog::updateErrors()
 
 void SyncErrorsDialog::onModelReset()
 {
+    const bool available = model_->historyAvailable();
+    empty_label_->setText(available ? tr("No sync errors.") : tr("Synchronization error history is unavailable."));
+    read_status_->setText(available ? QString() : tr("Could not read daemon error history. Existing records shown below may be stale. Check the local Seafile daemon; the dialog will refresh automatically."));
+    read_status_->setVisible(!available);
     if (model_->rowCount() == 0) {
         stack_->setCurrentIndex(INDEX_EMPTY_VIEW);
     } else {
@@ -156,11 +168,9 @@ void SyncErrorsDialog::createEmptyView()
     QVBoxLayout *layout = new QVBoxLayout;
     empty_view_->setLayout(layout);
 
-    QLabel *label = new QLabel;
-    label->setText(tr("No sync errors."));
-    label->setAlignment(Qt::AlignCenter);
-
-    layout->addWidget(label);
+    empty_label_ = new QLabel(tr("Synchronization error history is unavailable."));
+    empty_label_->setAlignment(Qt::AlignCenter);
+    layout->addWidget(empty_label_);
 }
 
 SyncErrorsTableView::SyncErrorsTableView(QWidget *parent)
@@ -232,7 +242,7 @@ void SyncErrorsTableView::onDeleteFileAsyncError()
 void SyncErrorsTableView::createContextMenu()
 {
     context_menu_ = new QMenu(this);
-    delete_action_ = new QAction(tr("delete"), this);
+    delete_action_ = new QAction(tr("Dismiss selected error records"), this);
     context_menu_->addAction(delete_action_);
     connect(delete_action_, SIGNAL(triggered()), this, SLOT(onDeleteFileAsyncError()));
 }
@@ -281,9 +291,11 @@ void SyncErrorsTableModel::updateErrors()
     std::vector<SyncError> errors;
     bool success = seafApplet->rpcClient()->getSyncErrors(&errors, 0, 50);
     if (!success) {
+        if (history_available_) { history_available_ = false; emit availabilityChanged(); }
         qDebug("failed to get sync errors");
         return;
     }
+    if (!history_available_) { history_available_ = true; emit availabilityChanged(); }
     if (errors.size() > 0) {
         if (current_id_ != errors[0].id) {
             current_id_ = errors[0].id;
@@ -414,7 +426,7 @@ QVariant SyncErrorsTableModel::data(const QModelIndex & index, int role) const
     } else if (column == COLUMN_ERROR_STR) {
         return error.error_str;
     } else if (column == COLUMN_TIMESTAMP) {
-        return ::translateCommitTime(error.timestamp);
+        return error.timestamp > 0 ? ::translateCommitTime(error.timestamp) : tr("Unavailable");
     }
 
     return QVariant();

@@ -87,11 +87,21 @@ SeafEvent SeafEvent::fromJSONV2(const json_t *json, json_error_t */* error */)
     event.is_use_new_activities_api = true;
 
     QString time = getStringFromJson(json, "time");
-    event.timestamp = QDateTime::fromString(time, Qt::ISODate).toMSecsSinceEpoch() / 1000;
+    const QDateTime occurred = QDateTime::fromString(time, Qt::ISODate);
+    // The activity API specifies an offset/UTC time. A naive timestamp cannot
+    // safely be interpreted using this PC's timezone.
+    event.timestamp = occurred.isValid() && occurred.timeSpec() != Qt::LocalTime ? occurred.toSecsSinceEpoch() : 0;
 
     QString path = getStringFromJson(json, "path");
     QString file_name = getStringFromJson(json, "name");
     QString obj_type = getStringFromJson(json, "obj_type");
+    event.path = path;
+    event.file_name = file_name;
+    event.object_type = obj_type;
+    // The standard endpoint may omit size. Never substitute current local size
+    // for the historical size of a server event.
+    const json_t *size = json_object_get(json, "size");
+    if (json_is_integer(size) && json_integer_value(size) >= 0) event.file_size = json_integer_value(size);
     QString old_name = getStringFromJson(json, "old_name");
     QString old_path = getStringFromJson(json, "old_path");
     QString old_repo_name = getStringFromJson(json, "old_repo_name");

@@ -107,3 +107,25 @@ seafile-applet.rc
 ## vscode
 .vscode/
 .vs
+
+# Local development files
+_dev/
+
+
+# Local release and development artifacts
+/expected-files.txt
+/_dev/
+/vcpkg_installed/
+/release/
+/checkpoints/
+/source-backups/
+*.log
+*.pdb
+*.user
+*.bak
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12

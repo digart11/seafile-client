@@ -14,7 +14,7 @@ AboutDialog::AboutDialog(QWidget *parent)
     setWindowFlags((windowFlags() & ~Qt::WindowContextHelpButtonHint) |
                    Qt::WindowStaysOnTopHint);
 
-    version_text_ = tr("<h2>%1 Client %2</h2>")
+    version_text_ = tr("<h2>%1</h2><p>Version %2</p><p style='font-size:small'>(digART Edition)</p>")
                        .arg(getBrand())
 	               .arg(STRINGIZE(SEAFILE_CLIENT_VERSION))
 #ifdef SEAFILE_CLIENT_REVISION
@@ -23,6 +23,8 @@ AboutDialog::AboutDialog(QWidget *parent)
 #endif
 		       ;
     mVersionText->setText(version_text_);
+    mVersionText->setFont(QFont("Segoe UI", 10));
+    resize(320, 190);
 
     connect(mOKBtn, SIGNAL(clicked()), this, SLOT(close()));
 }

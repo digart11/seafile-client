@@ -70,6 +70,9 @@ public:
     SeafileProxy getProxy() const { return current_proxy_; };
 
     void setNotify(bool notify);
+    enum NotificationType { NotificationOther, NotificationSyncError, NotificationConflict, NotificationCompletion };
+    bool notificationEnabled(NotificationType type) const;
+    void setNotificationEnabled(NotificationType type, bool enabled);
     void setAutoStart(bool autoStart);
     void setMaxDownloadRatio(unsigned int ratio);
     void setMaxUploadRatio(unsigned int ratio);

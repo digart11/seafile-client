@@ -7,6 +7,7 @@
 #include "utils/uninstall-helpers.h"
 
 #include "uninstall-helper-dialog.h"
+#include "secondary-theme.h"
 
 
 UninstallHelperDialog::UninstallHelperDialog(QWidget *parent)
@@ -22,6 +23,8 @@ UninstallHelperDialog::UninstallHelperDialog(QWidget *parent)
     loadQss("qt.css") || loadQss(":/qt.css");
 #if defined(Q_OS_WIN32)
     loadQss("qt-win.css") || loadQss(":/qt-win.css");
+    if (SecondaryTheme::enabled())
+        loadQss(":/qt-secondary.css");
 #elif defined(Q_OS_LINUX)
     loadQss("qt-linux.css") || loadQss(":/qt-linux.css");
 #else

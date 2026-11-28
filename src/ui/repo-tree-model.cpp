@@ -430,6 +430,7 @@ void RepoTreeModel::refreshLocalRepos()
         return;
     }
 
+    if (dashboard_active_ && dashboard_repo_id_.isEmpty()) return;
     std::vector<CloneTask> tasks;
     seafApplet->rpcClient()->getCloneTasks(&tasks);
 
@@ -438,7 +439,9 @@ void RepoTreeModel::refreshLocalRepos()
 
 void RepoTreeModel::refreshRepoItem(RepoItem *item, void *data)
 {
-    if (!tree_view_->isExpanded(proxiedIndexFromItem(item->parent()))) {
+    if (dashboard_active_ ? (item->repo().id != dashboard_repo_id_ &&
+                             item->repo().parent_repo_id != dashboard_repo_id_) :
+        !tree_view_->isExpanded(proxiedIndexFromItem(item->parent()))) {
         return;
     }
 

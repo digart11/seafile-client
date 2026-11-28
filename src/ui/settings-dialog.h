@@ -31,6 +31,9 @@ private slots:
 private:
     bool updateProxySettings();
     bool validateProxyInputs();
+    QCheckBox *notify_errors_;
+    QCheckBox *notify_conflicts_;
+    QCheckBox *notify_completions_;
 
     Q_DISABLE_COPY(SettingsDialog);
 };

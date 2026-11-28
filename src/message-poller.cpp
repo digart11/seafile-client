@@ -15,6 +15,9 @@
 #include "rpc/sync-error.h"
 #include "ui/tray-icon.h"
 #include "sync-error-service.h"
+#ifdef Q_OS_WIN
+#include "ext-handler.h"
+#endif
 
 #include "message-poller.h"
 #if defined(_MSC_VER)
@@ -108,8 +111,11 @@ void MessagePoller::processNotification(const SyncNotification& notification)
     const QString& content = notification.content;
     if (type == "transfer") {
         // empty
-    } else if (type == "sync.done" ||
-               type == "sync.multipart_upload") {
+    } else if (type == "sync.multipart_upload") {
+        // A partial-upload notification is not final synchronization completion.
+        // Do not promote it to a successful-sync desktop notification/history.
+        return;
+    } else if (type == "sync.done") {
         /* format: a concatenation of (repo_name, repo_id, commmit_id,
          * previous_commit_id, description), separated by tabs */
         QStringList slist = content.split("\t");
@@ -118,17 +124,17 @@ void MessagePoller::processNotification(const SyncNotification& notification)
             return;
         }
 
-        QString title;
-        if (type == "sync.done")
-            title = tr("\"%1\" is synchronized").arg(slist.at(0));
-        else
-            title = tr("Files uploaded to \"%1\"").arg(slist.at(0));
+        const QString title = tr("\"%1\" is synchronized").arg(slist.at(0));
         QString repo_id = slist.at(1).trimmed();
         QString commit_id = slist.at(2).trimmed();
         QString previous_commit_id = slist.at(3).trimmed();
         QString desc = slist.at(4).trimmed();
 
-        seafApplet->trayIcon()->showMessage(title, translateCommitDesc(desc), repo_id, commit_id, previous_commit_id);
+#ifdef Q_OS_WIN
+        SeafileExtensionHandler::instance()->notifySelectiveRepoChanged(repo_id);
+#endif
+        seafApplet->trayIcon()->showMessage(title, translateCommitDesc(desc), repo_id, commit_id, previous_commit_id,
+            QSystemTrayIcon::Information, false, SettingsManager::NotificationCompletion);
 
     } else if (type == "sync.error") {
         json_error_t error;
@@ -143,6 +149,9 @@ void MessagePoller::processNotification(const SyncNotification& notification)
         QString path = QString::fromUtf8(json_string_value(json_object_get(object, "path")));
         int err_id = json_integer_value(json_object_get(object, "err_id"));
 
+#ifdef Q_OS_WIN
+        SeafileExtensionHandler::instance()->notifySelectiveRepoChanged(repo_id);
+#endif
         switch (err_id) {
         case SYNC_ERROR_ID_FILE_LOCKED_BY_APP:
         case SYNC_ERROR_ID_INDEX_ERROR:
@@ -225,7 +234,9 @@ void MessagePoller::processNotification(const SyncNotification& notification)
         }
 
         seafApplet->trayIcon()->showMessage(title, msg, repo_id,
-                                            QString(""), QString(""), QSystemTrayIcon::Information, true);
+            QString(""), QString(""), QSystemTrayIcon::Information, true,
+            err_id == SYNC_ERROR_ID_CONFLICT || err_id == SYNC_ERROR_ID_CASE_CONFLICT
+                ? SettingsManager::NotificationConflict : SettingsManager::NotificationSyncError);
 
         json_decref(object);
 

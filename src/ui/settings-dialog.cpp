@@ -11,16 +11,152 @@
 #include "settings-mgr.h"
 #include "api/requests.h"
 #include "settings-dialog.h"
+#include "cloud-folder.h"
+#ifdef Q_OS_WIN
+#include <QSignalBlocker>
+#include <QStandardItemModel>
+#include <QTimer>
+#include "repo-service.h"
+#endif
 
 namespace {
 
 const char *kSettingsGroupForSettingsDialog = "SettingsDialog";
+
+#ifdef Q_OS_WIN
+class ExplorerIntegrationPage : public QWidget {
+    Q_DECLARE_TR_FUNCTIONS(ExplorerIntegrationPage)
+public:
+    explicit ExplorerIntegrationPage(QWidget* parent) : QWidget(parent)
+    {
+        auto* layout = new QVBoxLayout(this);
+        auto* label = new QLabel(tr("Folder displayed in Explorer"));
+        folders_ = new QComboBox;
+        label->setBuddy(folders_);
+        folders_->setAccessibleName(label->text());
+        folders_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        status_ = new QLabel;
+        status_->setTextFormat(Qt::PlainText);
+        status_->setWordWrap(true);
+        layout->addWidget(label);
+        layout->addWidget(folders_);
+        layout->addWidget(status_);
+        layout->addStretch();
+
+        connect(folders_, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+            const QString id = folders_->itemData(index).toString();
+            if (id.isEmpty())
+                return;
+            if (!ExplorerNavigation::setSelectedLibrary(id)) {
+                QMessageBox::warning(this, tr("Explorer Integration"), tr("Could not save the selected library."));
+            } else if (ExplorerNavigation::isEnabled() && !RepoService::instance()->refreshExplorerNavigation()) {
+                QMessageBox::warning(this, tr("Explorer Integration"),
+                                     tr("The selection was saved. Windows Explorer could not be updated yet."));
+            }
+            refresh();
+        });
+
+        auto* timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this] {
+            if (isVisible() && !folders_->view()->isVisible())
+                refresh();
+        });
+        timer->start(5000);
+    }
+
+protected:
+    void showEvent(QShowEvent* event) override
+    {
+        QWidget::showEvent(event);
+        refresh();
+    }
+
+private:
+    void refresh()
+    {
+        const QString selected = ExplorerNavigation::selectedLibrary();
+        QList<ExplorerNavigation::Library> libraries;
+        const bool loaded = RepoService::explorerLibraries(libraries);
+        const QSignalBlocker blocker(folders_);
+        folders_->clear();
+        if (!loaded) {
+            folders_->setEnabled(false);
+            folders_->setToolTip(QString());
+            status_->setText(tr("The local Seafile daemon is unavailable. Your selection is retained."));
+            status_->show();
+            return;
+        }
+
+        int selectedIndex = -1;
+        bool selectedAvailable = false;
+        bool hasAvailableLibrary = false;
+        for (const auto& library : libraries) {
+            if (library.worktree.isEmpty())
+                continue;
+            const QString path = QDir::toNativeSeparators(library.worktree);
+            const int index = folders_->count();
+            folders_->addItem(tr("%1 \u2014 %2").arg(library.name, path), library.id);
+            folders_->setItemData(index, path, Qt::ToolTipRole);
+            if (!library.available) {
+                auto* model = static_cast<QStandardItemModel*>(folders_->model());
+                model->item(index)->setEnabled(false);
+            }
+            if (library.id == selected) {
+                selectedIndex = index;
+                selectedAvailable = library.available;
+            }
+            hasAvailableLibrary |= library.available;
+        }
+
+        if (!selected.isEmpty() && selectedIndex < 0) {
+            selectedIndex = folders_->count();
+            folders_->addItem(tr("Selected library is unavailable"), selected);
+            static_cast<QStandardItemModel*>(folders_->model())->item(selectedIndex)->setEnabled(false);
+        }
+        folders_->setCurrentIndex(selectedIndex);
+        folders_->setToolTip(folders_->itemData(selectedIndex, Qt::ToolTipRole).toString());
+        folders_->setEnabled(hasAvailableLibrary);
+
+        QString status;
+        if (!selected.isEmpty() && !selectedAvailable)
+            status = tr("The selected library is unavailable. Seafile will keep this selection.");
+        else if (selected.isEmpty())
+            status = tr("Default folder: %1").arg(QDir::toNativeSeparators(CloudFolder::defaultSyncParent()));
+        if (!ExplorerNavigation::isEnabled()) {
+            if (!status.isEmpty())
+                status += '\n';
+            status += tr("Explorer integration is disabled.");
+        }
+        status_->setText(status);
+        status_->setVisible(!status.isEmpty());
+    }
+
+    QComboBox* folders_;
+    QLabel* status_;
+};
+#endif
 
 } // namespace
 
 SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
 {
     setupUi(this);
+    mTabWidget->addTab(CloudFolder::createSettingsPage(mTabWidget), tr("Cloud folder"));
+    mNotifyCheckBox->setText(tr("Desktop notifications (master switch)"));
+    auto *notifications = new QWidget;
+    auto *notification_layout = new QVBoxLayout(notifications);
+    auto *notification_note = new QLabel(tr("Use the master switch in Basic to turn all desktop notifications on or off. These categories affect desktop delivery only; synchronization and error recording continue."));
+    notification_note->setWordWrap(true);
+    notification_layout->addWidget(notification_note);
+    notify_errors_ = new QCheckBox(tr("Synchronization errors"));
+    notify_conflicts_ = new QCheckBox(tr("File conflicts"));
+    notify_completions_ = new QCheckBox(tr("Successful synchronization / completion"));
+    for (auto *option : {notify_errors_, notify_conflicts_, notify_completions_}) notification_layout->addWidget(option);
+    notification_layout->addStretch();
+    mTabWidget->addTab(notifications, tr("Notifications"));
+#ifdef Q_OS_WIN
+    mTabWidget->addTab(new ExplorerIntegrationPage(mTabWidget), tr("Explorer Integration"));
+#endif
     setWindowTitle(tr("Settings"));
     setWindowIcon(QIcon(":/images/seafile.png"));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
@@ -65,6 +201,9 @@ void SettingsDialog::updateSettings()
 {
     SettingsManager *mgr = seafApplet->settingsManager();
     mgr->setNotify(mNotifyCheckBox->checkState() == Qt::Checked);
+    mgr->setNotificationEnabled(SettingsManager::NotificationSyncError, notify_errors_->isChecked());
+    mgr->setNotificationEnabled(SettingsManager::NotificationConflict, notify_conflicts_->isChecked());
+    mgr->setNotificationEnabled(SettingsManager::NotificationCompletion, notify_completions_->isChecked());
     mgr->setAutoStart(mAutoStartCheckBox->checkState() == Qt::Checked);
     mgr->setHideDockIcon(mHideDockIconCheckBox->checkState() == Qt::Checked);
     mgr->setSyncExtraTempFile(mSyncExtraTempFileCheckBox->checkState() == Qt::Checked);
@@ -181,6 +320,10 @@ void SettingsDialog::showEvent(QShowEvent *event)
 
     state = mgr->notify() ? Qt::Checked : Qt::Unchecked;
     mNotifyCheckBox->setCheckState(state);
+    // Category preferences remain editable even while the master switch is off.
+    notify_errors_->setChecked(QSettings().value("Notifications/errors", true).toBool());
+    notify_conflicts_->setChecked(QSettings().value("Notifications/conflicts", true).toBool());
+    notify_completions_->setChecked(QSettings().value("Notifications/completions", false).toBool());
 
     int ratio;
     ratio = mgr->maxDownloadRatio();

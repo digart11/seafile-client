@@ -341,7 +341,7 @@ get_seafile_auto_start()
         return -1;
     }
 
-    char buf[MAX_PATH] = {0};
+    wchar_t buf[MAX_PATH + 3] = {0};
     DWORD len = sizeof(buf);
     result = RegQueryValueExW (hKey,             /* Key */
                                getBrand().toStdWString().c_str(),        /* value */
@@ -370,7 +370,8 @@ set_seafile_auto_start(bool on)
             return -1;
         }
 
-        result = add_to_auto_start (getBrand().toStdWString().c_str(), applet_path);
+        const std::wstring command = std::wstring(L"\"") + applet_path + L"\"";
+        result = add_to_auto_start(getBrand().toStdWString().c_str(), command.c_str());
 
     } else {
         /* turn off auto start */

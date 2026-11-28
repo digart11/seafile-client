@@ -21,7 +21,11 @@ struct _GList;
 #include <jansson.h>
 
 class LocalRepo;
+#ifdef Q_OS_WIN
+#include "clone-task.h"
+#else
 class CloneTask;
+#endif
 class SyncError;
 class CommitDetails;
 
@@ -35,8 +39,13 @@ public:
     bool connectDaemon(bool exit_on_error = true);
     bool isConnected() const { return connected_; }
 
-    int listLocalRepos(std::vector<LocalRepo> *repos);
+    int listLocalRepos(std::vector<LocalRepo> *repos, bool resolveAccounts = true);
     int getLocalRepo(const QString& repo_id, LocalRepo *repo);
+#ifdef Q_OS_WIN
+    // A successful lookup may report no registered worktree.
+    int readOverlayRepo(const QString& repoId, LocalRepo *repo, bool includeStatus);
+    int readOverlayAutoSync();
+#endif
     int setAutoSync(const bool autoSync);
     int downloadRepo(const QString& id,
                      int repo_version, const QString& name,
@@ -60,7 +69,7 @@ public:
     int seafileSetConfigInt(const QString& key, int value);
 
     void getSyncStatus(LocalRepo &repo);
-    int getCloneTasks(std::vector<CloneTask> *tasks);
+    int getCloneTasks(std::vector<CloneTask> *tasks, bool includeProgress = true);
     int getCloneTasksCount(int *count);
 
     int cancelCloneTask(const QString& repo_id, QString *error);
@@ -142,8 +151,18 @@ public:
 
     bool addDelConfirmation(const QString& confirmation_id, bool resync);
 
+#ifdef Q_OS_WIN
+signals:
+    void localRepoObserved(const QString& repoId, const LocalRepo& repo);
+    void cloneTasksObserved(const std::vector<CloneTask>& tasks);
+    void localRepoDisconnected(const QString& repoId);
+#endif
+
 private:
     Q_DISABLE_COPY(SeafileRpcClient)
+
+    int readLocalRepo(const QString& repoId, LocalRepo *repo);
+    void readSyncStatus(LocalRepo& repo, bool includeProgress);
 
     void getTransferDetail(CloneTask* task);
 

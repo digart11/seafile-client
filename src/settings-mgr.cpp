@@ -131,6 +131,11 @@ void SettingsManager::loadSettings()
 
     if (seafApplet->rpcClient()->seafileGetConfig("notify_sync", &str) >= 0)
         bubbleNotifycation_ = (str == "off") ? false : true;
+    // Desktop delivery is independent from daemon event production and errors.
+    bubbleNotifycation_ = QSettings().value("Notifications/enabled", bubbleNotifycation_).toBool();
+    if (bubbleNotifycation_ && str == "off" &&
+        seafApplet->rpcClient()->seafileSetConfig("notify_sync", "on") < 0)
+        qWarning("Could not enable existing daemon notification production");
 
     if (seafApplet->rpcClient()->seafileGetConfigInt("download_limit",
                                                      &value) >= 0)
@@ -163,7 +168,7 @@ void SettingsManager::loadSettings()
     loadProxySettings();
     applyProxySettings();
 
-    autoStart_ = get_seafile_auto_start();
+    autoStart_ = (get_seafile_auto_start() > 0);
 
     QSettings settings;
     repo_sort_orders_ = settings.value(kRepoSortOrdersGroup).toInt();
@@ -279,14 +284,33 @@ void SettingsManager::setAutoSync(bool auto_sync)
 
 void SettingsManager::setNotify(bool notify)
 {
-    if (bubbleNotifycation_ != notify) {
-        if (seafApplet->rpcClient()->seafileSetConfig(
-                "notify_sync", notify ? "on" : "off") < 0) {
-            // Error
-            return;
-        }
-        bubbleNotifycation_ = notify;
-    }
+    QSettings settings;
+    settings.setValue("Notifications/enabled", notify);
+    settings.sync();
+    if (settings.status() == QSettings::NoError) bubbleNotifycation_ = notify;
+    // Enabling uses the original supported event-production switch. Disabling
+    // affects desktop delivery only and never switches daemon events off.
+    if (notify && seafApplet->rpcClient()->isConnected() &&
+        seafApplet->rpcClient()->seafileSetConfig("notify_sync", "on") < 0)
+        qWarning("Could not enable existing daemon notification production");
+}
+
+bool SettingsManager::notificationEnabled(NotificationType type) const
+{
+    if (!bubbleNotifycation_) return false;
+    const char *key = type == NotificationSyncError ? "Notifications/errors"
+        : type == NotificationConflict ? "Notifications/conflicts" : "Notifications/completions";
+    return type == NotificationOther || QSettings().value(key, type != NotificationCompletion).toBool();
+}
+
+void SettingsManager::setNotificationEnabled(NotificationType type, bool enabled)
+{
+    if (type == NotificationOther) return;
+    const char *key = type == NotificationSyncError ? "Notifications/errors"
+        : type == NotificationConflict ? "Notifications/conflicts" : "Notifications/completions";
+    QSettings settings;
+    settings.setValue(key, enabled);
+    settings.sync();
 }
 
 void SettingsManager::setAutoStart(bool autoStart)

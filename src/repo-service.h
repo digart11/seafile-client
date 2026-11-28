@@ -4,10 +4,15 @@
 #include <vector>
 #include <QObject>
 #include <QRunnable>
+#include <QMap>
 
 #include "utils/singleton.h"
 #include "rpc/local-repo.h"
 #include "api/server-repo.h"
+#ifdef Q_OS_WIN
+#include "selective-overlay.h"
+#include "utils/explorer-navigation.h"
+#endif
 
 class QTimer;
 
@@ -32,9 +37,20 @@ public:
     ServerRepo getRepo(const QString& repo_id) const;
 
     void saveSyncedSubfolder(const ServerRepo& subfolder);
+    bool rememberSyncedSubfolder(const Account& account, const ServerRepo& subfolder);
+    bool readSyncedSubfolderPaths(const Account& account, const QString& parentId,
+                                  QMap<QString, QString>& paths);
+    QString selectiveSyncRoot(const Account& account, const QString& parentId);
+    bool rememberSelectiveSyncRoot(const Account& account, const ServerRepo& parent, const QString& root);
     void removeSyncedSubfolder(const QString& repo_id);
 
     void refreshLocalRepoList();
+#ifdef Q_OS_WIN
+    static bool explorerLibraries(QList<ExplorerNavigation::Library>& libraries);
+    bool refreshExplorerNavigation();
+    void observeLocalRepo(const QString& repoId, const LocalRepo& repo);
+    QMap<QString, SelectiveOverlay::Root> selectiveOverlayRoots();
+#endif
 
     void refresh(bool force);
 
@@ -66,8 +82,21 @@ private slots:
 signals:
     void refreshSuccess(const std::vector<ServerRepo>& repos);
     void refreshFailed(const ApiError& error);
+#ifdef Q_OS_WIN
+    void selectiveOverlayMappingsChanged();
+    void localRepoSnapshotObserved(const std::vector<LocalRepo>& repos);
+#endif
 
 private:
+    bool ensureSyncedSubfolderDatabase();
+#ifdef Q_OS_WIN
+    void addSelectiveExplorerRoots(QList<ExplorerNavigation::Library>& libraries);
+    void observeLocalRepos(const std::vector<LocalRepo>& repos);
+    void updateLibraryIcons(const QMap<QString, QString>& worktrees);
+
+    QMap<QString, QString> observed_worktrees_;
+    QMap<QString, bool> library_icon_targets_;
+#endif
     Q_DISABLE_COPY(RepoService)
     ~RepoService();
 
@@ -77,6 +106,7 @@ private:
     void wipeLocalFiles();
 
     ListReposRequest *list_repo_req_;
+    Account refresh_account_;
     std::list<GetRepoRequest*> get_repo_reqs_;
     struct sqlite3 *synced_subfolder_db_;
 

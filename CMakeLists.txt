@@ -215,6 +215,7 @@ SET(moc_headers
   src/avatar-service.h
   src/open-local-helper.h
   src/server-status-service.h
+  src/connection-state.h
   src/account-info-service.h
   src/customization-service.h
   src/message-poller.h
@@ -395,6 +396,8 @@ PKG_CHECK_MODULES(ZLIB REQUIRED zlib>=1.2)
 
 # c/cpp sources
 SET(seafile_client_sources
+  src/sync-destination.cpp
+  src/sync-paths.cpp
   src/i18n.cpp
   src/main.cpp
   src/seafile-applet.cpp
@@ -410,6 +413,7 @@ SET(seafile_client_sources
   src/repo-service-helper.cpp
   src/events-service.cpp
   src/server-status-service.cpp
+  src/connection-state.cpp
   src/account-info-service.cpp
   src/customization-service.cpp
   src/avatar-service.cpp
@@ -435,6 +439,12 @@ SET(seafile_client_sources
   src/rpc/sync-error.cpp
   src/ui/about-dialog.cpp
   src/ui/main-window.cpp
+  src/ui/glass-main-view.cpp
+  src/ui/glass-main-view.h
+  src/ui/server-activity-view.cpp
+  src/ui/server-activity-view.h
+  src/ui/cloud-folder.cpp
+  src/ui/cloud-folder.h
   src/ui/init-seafile-dialog.cpp
   src/ui/login-dialog.cpp
   src/ui/account-settings-dialog.cpp
@@ -443,6 +453,7 @@ SET(seafile_client_sources
   src/ui/settings-dialog.cpp
   src/ui/create-repo-dialog.cpp
   src/ui/download-repo-dialog.cpp
+  src/ui/selective-sync-dialog.cpp
   src/ui/tray-icon.cpp
   src/ui/cloud-view.cpp
   src/utils/uninstall-helpers.cpp
@@ -761,6 +772,20 @@ ADD_EXECUTABLE(seafile-applet ${GUI_TYPE}
   ${resources_ouput}
   ${EXTRA_SOURCES}
 )
+
+# Native material uses only Windows SDK libraries, no new Qt modules or services.
+IF(WIN32)
+  TARGET_SOURCES(seafile-applet PRIVATE src/utils/explorer-navigation.cpp)
+  TARGET_LINK_LIBRARIES(seafile-applet dwmapi advapi32 shell32)
+  ADD_CUSTOM_COMMAND(TARGET seafile-applet POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_SOURCE_DIR}/images/sea.ico" "$<TARGET_FILE_DIR:seafile-applet>/sea.ico"
+    VERBATIM)
+  INSTALL(FILES "${CMAKE_SOURCE_DIR}/images/sea.ico" DESTINATION bin)
+ENDIF()
+IF(MSVC)
+  SET_SOURCE_FILES_PROPERTIES(src/ui/glass-main-view.cpp PROPERTIES COMPILE_FLAGS "/utf-8")
+ENDIF()
 
 INSTALL(TARGETS seafile-applet DESTINATION bin)
 

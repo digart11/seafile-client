@@ -49,6 +49,8 @@ private:
     SyncErrorsTableView *table_;
     SyncErrorsTableModel *model_;
     QWidget *empty_view_;
+    QLabel *empty_label_;
+    QLabel *read_status_;
 };
 
 class SyncErrorsTableView : public QTableView
@@ -84,6 +86,7 @@ class SyncErrorsTableModel : public QAbstractTableModel
     Q_OBJECT
 public:
     SyncErrorsTableModel(QObject *parent=0);
+    bool historyAvailable() const { return history_available_; }
 
     int rowCount(const QModelIndex& parent=QModelIndex()) const;
     int columnCount(const QModelIndex& parent=QModelIndex()) const;
@@ -97,6 +100,7 @@ public:
 
 signals:
     void sigSyncErrorUpdated();
+    void availabilityChanged();
 
 public slots:
     void updateErrors();
@@ -110,6 +114,7 @@ private:
     int path_column_width_;
     int error_column_width_;
     int current_id_ = 0;
+    bool history_available_ = false;
 };
 
 #endif // SEAFILE_CLIENT_SYNC_ERRORS_DIALOG_H

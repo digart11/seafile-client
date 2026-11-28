@@ -6,6 +6,7 @@
 
 #include <glib-object.h>
 #include <cstdio>
+#include <cstring>
 
 #include "i18n.h"
 #include "crash-handler.h"
@@ -14,10 +15,12 @@
 #include "utils/process.h"
 #include "utils/uninstall-helpers.h"
 #include "ui/proxy-style.h"
+#include "ui/secondary-theme.h"
 #include "seafile-applet.h"
 #include "QtAwesome.h"
 #include "open-local-helper.h"
 #if defined(Q_OS_WIN32)
+#include "utils/explorer-navigation.h"
 #include "utils/utils-win.h"
 #endif
 #if defined(Q_OS_MACOS)
@@ -125,6 +128,20 @@ void handleCommandLineOption(const QApplication &app)
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_WIN
+    if (argc == 2) {
+        const bool enable = std::strcmp(argv[1], "--enable-explorer-navigation") == 0;
+        const bool disable = std::strcmp(argv[1], "--unregister-explorer-navigation") == 0;
+        if (enable || disable) {
+            QCoreApplication app(argc, argv);
+            if (ExplorerNavigation::setEnabled(enable))
+                return 0;
+            std::fputs("Could not update Seafile File Explorer navigation registration.\n", stderr);
+            return 1;
+        }
+    }
+#endif
+
     int ret = 0;
 
     // call glib's init functions
@@ -168,6 +185,7 @@ int main(int argc, char *argv[])
 
     // initialize style settings
     app.setStyle(new SeafileProxyStyle());
+    SecondaryTheme::install(app);
 
     // start applet
     SeafileApplet mApplet;

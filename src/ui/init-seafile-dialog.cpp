@@ -4,10 +4,14 @@
 
 #include <QtGlobal>
 #include <QtWidgets>
+#include <QStandardPaths>
+#include <QSaveFile>
 #include "utils/utils.h"
 #include "seafile-applet.h"
 #include "configurator.h"
 #include "init-seafile-dialog.h"
+#include "sync-destination.h"
+#include "sync-paths.h"
 #include <vector>
 
 #if defined(Q_OS_WIN32)
@@ -107,12 +111,22 @@ InitSeafileDialog::InitSeafileDialog(QWidget *parent)
     connect(mCancelBtn, SIGNAL(clicked()), this, SLOT(onCancelClicked()));
 
     mTitle->setText(tr("Choose %1 folder").arg(getBrand()));
-    mCentralText->setText(
-        tr("Please choose a folder. We will create a %1 subfolder in it. "
-           "When you download a library, it will be saved there by default.")
-            .arg(getBrand()));
+    mCentralText->setTextFormat(Qt::PlainText);
+    connect(mDirectory, &QLineEdit::textChanged, this, [this](const QString& value) {
+        const QString parent = SyncPaths::resolved(value);
+#if defined(Q_OS_WIN32)
+        const QString root = parent;
+#else
+        const QString root = parent.isEmpty() ? QString()
+            : (QFileInfo(parent).fileName().compare(getBrand(), Qt::CaseInsensitive) == 0
+                ? parent : QDir(parent).filePath(getBrand()));
+#endif
+        mCentralText->setText(root.isEmpty() ? tr("Choose a folder for your local synchronization root.")
+            : tr("Default synchronization folder: %1\nYou can choose a location for each library.")
+                .arg(QDir::toNativeSeparators(root)));
+    });
     mLogo->setPixmap(QPixmap(":/images/seafile-32.png"));
-    mDirectory->setText(getInitialPath());
+    mDirectory->setText(QDir::toNativeSeparators(getInitialPath()));
 
     const QRect screen = getScreenSize(0);
     move(screen.center() - this->rect().center());
@@ -126,10 +140,9 @@ QString InitSeafileDialog::getInitialPath()
     QString sys_path = getSystemDirectory();
     if (hasSameDrive(largest_drive, sys_path) ||
         hasSameDrive(largest_drive, home_path))
-        return home_path;
+        return QDir(home_path).filePath(getBrand());
 
-    // work around with UTF-16 bug?
-    return QString::fromUtf8(largest_drive.toUtf8());
+    return QDir(largest_drive).filePath(getBrand());
 #else
     return QDir::home().path();
 #endif
@@ -137,58 +150,126 @@ QString InitSeafileDialog::getInitialPath()
 
 void InitSeafileDialog::chooseDir()
 {
-    QString initial_path;
-
-    // On windows, set the initial path to the max volume, on linux/mac, set
-    // to the home direcotry.
     QString dir = QFileDialog::getExistingDirectory(this, tr("Please choose a directory"),
-                                                    getInitialPath(),
-                                                    QFileDialog::ShowDirsOnly
-                                                    | QFileDialog::DontResolveSymlinks);
+                                                    mDirectory->text(),
+                                                    QFileDialog::ShowDirsOnly);
     if (dir.isEmpty())
         return;
 
-    mDirectory->setText(dir);
+    mDirectory->setText(QDir::toNativeSeparators(dir));
 }
 
 void InitSeafileDialog::onOkClicked()
 {
-    QString path = mDirectory->text();
-    if (path.isEmpty()) {
-        seafApplet->warningBox(tr("Please choose a directory"), this);
+#if defined(Q_OS_WIN32)
+    const QString input = mDirectory->text().trimmed();
+    const QString root = SyncPaths::resolved(input);
+
+    const QString localData = qEnvironmentVariable("LOCALAPPDATA");
+    if (localData.isEmpty() || !QFileInfo(localData).isAbsolute()) {
+        seafApplet->warningBox(tr("The Windows local application data folder is unavailable."), this);
         return;
     }
 
-    QDir dir(path);
-    if (!dir.exists()) {
-        seafApplet->warningBox(tr("The folder %1 does not exist").arg(path), this);
+    const QString dataDir = SyncPaths::resolved(
+        QDir(localData).filePath("Seafile/seafile-data"));
+
+    const QString configDir = SyncPaths::resolved(
+        seafApplet->configurator()->ccnetDir());
+
+    if (input.isEmpty() || !QFileInfo(input).isAbsolute() ||
+        root.isEmpty() || QDir(root).isRoot() ||
+        dataDir.isEmpty() || configDir.isEmpty() ||
+        SyncPaths::overlaps(root, dataDir) ||
+        SyncPaths::overlaps(root, configDir) ||
+        SyncPaths::overlaps(dataDir, configDir)) {
+        seafApplet->warningBox(tr("Choose a dedicated synchronization folder outside the client configuration and data folders."), this);
+        return;
+    }
+
+    if (SyncPaths::occupied(dataDir)) {
+        seafApplet->warningBox(tr("An existing Seafile data directory was detected. Existing internal data will not be overwritten."), this);
+        return;
+    }
+
+    if (!QDir().mkpath(root) ||
+        !SyncDestination::writableDirectory(root)) {
+        seafApplet->warningBox(tr("Could not create or access the synchronization folder."), this);
+        return;
+    }
+
+    if (!QDir().mkpath(QFileInfo(dataDir).absolutePath()) ||
+        !QDir().mkdir(dataDir)) {
+        seafApplet->warningBox(tr("Could not create the private Seafile data folder."), this);
+        return;
+    }
+
+    QSaveFile worktreeFile(QDir(configDir).filePath("worktree.ini"));
+    const QByteArray encoded = root.toUtf8();
+
+    if (!worktreeFile.open(QIODevice::WriteOnly) ||
+        worktreeFile.write(encoded) != encoded.size() ||
+        !worktreeFile.commit()) {
+        QDir().rmdir(dataDir);
+        seafApplet->warningBox(tr("Could not save the synchronization folder."), this);
+        return;
+    }
+
+    emit seafileDirSet(dataDir);
+    accept();
+    return;
+#else
+    const QString path = SyncPaths::resolved(mDirectory->text());
+    if (!SyncDestination::writableDirectory(path)) {
+        seafApplet->warningBox(tr("Choose an existing folder with permission to read and create files and subfolders."), this);
+        return;
+    }
+
+    const QString root = QFileInfo(path).fileName().compare(getBrand(), Qt::CaseInsensitive) == 0
+        ? path : QDir(path).filePath(getBrand());
+    const QFileInfo rootInfo(root);
+    QDir syncRoot(root);
+    if (SyncPaths::overlaps(root, SyncPaths::resolved(seafApplet->configurator()->ccnetDir())) ||
+        rootInfo.isSymLink() ||
+        (SyncPaths::occupied(root) && (!rootInfo.isDir() ||
+            !SyncPaths::same(root, SyncPaths::resolved(root)) ||
+            !syncRoot.isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)))) {
+        seafApplet->warningBox(tr("The proposed synchronization folder is occupied or conflicts with client configuration. Choose another parent."), this);
+        return;
+    }
+    if (!rootInfo.isDir() && !QDir(path).mkdir(getBrand())) {
+        seafApplet->warningBox(tr("Could not create the synchronization folder."), this);
         return;
     }
 
 #if defined(Q_OS_WIN32)
-    QString data_dir_name = QString("%1/seafile-data").arg(getBrand());
+    const QString dataName = QStringLiteral("seafile-data");
 #else
-    QString data_dir_name = QString("%1/.seafile-data").arg(getBrand());
+    const QString dataName = QStringLiteral(".seafile-data");
 #endif
 
-    dir.mkpath(data_dir_name);
-    QString seafile_dir = dir.filePath(data_dir_name);
+    if (!SyncDestination::writableDirectory(root) || !syncRoot.mkdir(dataName)) {
+        seafApplet->warningBox(tr("Could not create a new Seafile data folder at the selected location."), this);
+        return;
+    }
+    const QString seafile_dir = syncRoot.filePath(dataName);
 
     // the .seafile-data Directory has set "read" rights for "others".
     // if this Directory is "stolen", an attacker can access all files 
     // which are not in an encrypted file containe.
 #if !defined(Q_OS_WIN32)
     int chmod_return_code = chmod(
-        toCStr(data_dir_name), S_IRUSR|S_IWUSR|S_IXUSR|S_IRGRP|S_IXGRP);
+        toCStr(seafile_dir), S_IRUSR|S_IWUSR|S_IXUSR|S_IRGRP|S_IXGRP);
     if (chmod_return_code < 0) {
         qWarning("Modify the file \"%s\" permission error.",
-            toCStr(data_dir_name));
+            toCStr(seafile_dir));
     }
 #endif
 
     emit seafileDirSet(seafile_dir);
 
     accept();
+#endif
 }
 
 void InitSeafileDialog::onCancelClicked()

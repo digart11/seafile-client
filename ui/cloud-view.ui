@@ -183,7 +183,7 @@
            <item>
             <widget class="QLabel" name="mDropFolderText">
              <property name="text">
-              <string>or Drop Folder to Sync</string>
+              <string>or drop a local folder to create a library</string>
              </property>
             </widget>
            </item>

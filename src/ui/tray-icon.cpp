@@ -23,6 +23,7 @@
 #include "main-window.h"
 #include "settings-dialog.h"
 #include "settings-mgr.h"
+#include "daemon-mgr.h"
 #include "server-status-service.h"
 #include "api/commit-details.h"
 #include "sync-errors-dialog.h"
@@ -148,6 +149,20 @@ SeafileTrayIcon::SeafileTrayIcon(QObject *parent)
 
 void SeafileTrayIcon::start()
 {
+    // The tray is constructed inside SeafileApplet's constructor; the global
+    // applet pointer is only ready when the existing start lifecycle runs.
+    if (!daemon_state_hooks_installed_) {
+        connect(seafApplet->daemonManager(), &DaemonManager::daemonDead, this, [this] {
+            daemon_available_ = false;
+            rotate_timer_->stop();
+            refreshTrayIcon();
+        });
+        connect(seafApplet->daemonManager(), &DaemonManager::daemonRestarted, this, [this] {
+            daemon_available_ = true;
+            refreshTrayIcon();
+        });
+        daemon_state_hooks_installed_ = true;
+    }
     show();
     refresh_timer_->start(kRefreshInterval);
     sync_errors_dialog_ = new SyncErrorsDialog;
@@ -312,10 +327,12 @@ void SeafileTrayIcon::showMessage(const QString &title,
                                   const QString &commit_id,
                                   const QString &previous_commit_id,
                                   MessageIcon icon,
-                                  bool is_error_message)
+                                  bool is_error_message,
+                                  SettingsManager::NotificationType category)
 {
-    is_error_message_ = is_error_message;
+    if (!seafApplet->settingsManager()->notificationEnabled(category)) return;
 #ifdef Q_OS_MACOS
+    is_error_message_ = is_error_message;
     repo_id_ = repo_id;
     commit_id_ = commit_id;
     previous_commit_id_ = previous_commit_id;
@@ -331,6 +348,7 @@ void SeafileTrayIcon::showMessage(const QString &title,
 
     QSystemTrayIcon::showMessage(title, message, icon, 0);
 #elif defined(Q_OS_LINUX)
+    is_error_message_ = is_error_message;
     repo_id_ = repo_id;
     Q_UNUSED(icon);
     QVariantMap hints;
@@ -351,6 +369,9 @@ void SeafileTrayIcon::showMessage(const QString &title,
     msg.repo_id = repo_id;
     msg.commit_id = commit_id;
     msg.previous_commit_id = previous_commit_id;
+    msg.is_error_message = is_error_message;
+    msg.category = category;
+    if (pending_messages_.size() >= 50) pending_messages_.dequeue();
     pending_messages_.enqueue(msg);
 #endif
 }
@@ -359,10 +380,7 @@ void SeafileTrayIcon::rotateTrayIcon()
 {
     if (rotate_counter_ >= 8 || !seafApplet->settingsManager()->autoSync()) {
         rotate_timer_->stop();
-        if (!seafApplet->settingsManager()->autoSync())
-            setState (STATE_DAEMON_AUTOSYNC_DISABLED);
-        else
-            setState (STATE_DAEMON_UP);
+        refreshTrayIcon();
         return;
     }
 
@@ -376,6 +394,8 @@ void SeafileTrayIcon::rotateTrayIcon()
 
 void SeafileTrayIcon::setState(TrayState state, const QString& tip)
 {
+    // Different warning causes share an icon, but not the tooltip.
+    setToolTip(tip.isEmpty() ? getBrand() : tip);
     if (state_ == state) {
         return;
     }
@@ -535,7 +555,7 @@ void SeafileTrayIcon::openHelp()
 
 void SeafileTrayIcon::openSeafileFolder()
 {
-    openUrl(QUrl::fromLocalFile(QFileInfo(seafApplet->configurator()->seafileDir()).path()));
+    openUrl(QUrl::fromLocalFile(seafApplet->configurator()->worktreeDir()));
 }
 
 void SeafileTrayIcon::shellExtFix()
@@ -605,6 +625,22 @@ void SeafileTrayIcon::slotSyncErrorUpdate() {
 
 void SeafileTrayIcon::onActivated(QSystemTrayIcon::ActivationReason reason)
 {
+#if defined(Q_OS_WIN32)
+    if (seafApplet->mainWindow()->hasGlassDashboard()) {
+        MainWindow *window = seafApplet->mainWindow();
+        if (reason == QSystemTrayIcon::DoubleClick) {
+            // Qt's Windows tray backend suppresses the second release/Trigger
+            // after DoubleClick. Do not suppress the next genuine single click.
+            window->hide();
+            window->openCloudFolder();
+        } else if (reason == QSystemTrayIcon::Trigger) {
+            window->toggleTrayDashboard(geometry());
+        } else {
+            if (reason == QSystemTrayIcon::MiddleClick) showMainWindow();
+        }
+        return; // Context menus and notifications retain their existing connections.
+    }
+#endif
 #if !defined(Q_OS_MACOS)
     switch(reason) {
     case QSystemTrayIcon::Trigger: // single click
@@ -635,6 +671,10 @@ void SeafileTrayIcon::quitSeafile()
 
 void SeafileTrayIcon::refreshTrayIcon()
 {
+    if (!daemon_available_) {
+        setState(STATE_DAEMON_DOWN, tr("Seafile daemon unavailable"));
+        return;
+    }
     if (rotate_timer_->isActive()) {
         return;
     }
@@ -660,6 +700,7 @@ void SeafileTrayIcon::refreshTrayIcon()
 
 void SeafileTrayIcon::refreshTrayIconToolTip()
 {
+    if (!daemon_available_) return;
     if (!seafApplet->settingsManager()->autoSync())
         return;
 
@@ -719,17 +760,22 @@ void SeafileTrayIcon::checkTrayIconMessageQueue()
     }
 
     TrayMessage msg = pending_messages_.dequeue();
+    // Preferences are checked again at delivery, not only at enqueue time.
+    while (!seafApplet->settingsManager()->notificationEnabled(msg.category)) {
+        if (pending_messages_.empty()) return;
+        msg = pending_messages_.dequeue();
+    }
     QSystemTrayIcon::showMessage(msg.title, msg.message, msg.icon, kMessageDisplayTimeMSecs);
     repo_id_ = msg.repo_id;
     commit_id_ = msg.commit_id;
+    previous_commit_id_ = msg.previous_commit_id;
+    is_error_message_ = msg.is_error_message;
     next_message_msec_ = now + kMessageDisplayTimeMSecs;
 }
 
 
 void SeafileTrayIcon::showSyncErrorsDialog()
 {
-    // Change icon status to daemon up when show sync errors dialog
-    setState(STATE_DAEMON_UP);
     if (sync_errors_dialog_ == nullptr) {
         sync_errors_dialog_ = new SyncErrorsDialog;
     }
@@ -738,4 +784,5 @@ void SeafileTrayIcon::showSyncErrorsDialog()
     sync_errors_dialog_->show();
     sync_errors_dialog_->raise();
     sync_errors_dialog_->activateWindow();
+    refreshTrayIcon();
 }

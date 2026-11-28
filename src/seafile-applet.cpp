@@ -27,6 +27,8 @@
 #include "ui/main-window.h"
 #include "ui/tray-icon.h"
 #include "ui/settings-dialog.h"
+#include "ui/selective-sync-dialog.h"
+#include "ui/secondary-theme.h"
 #include "ui/init-vdrive-dialog.h"
 #include "ui/login-dialog.h"
 #include "open-local-helper.h"
@@ -44,6 +46,7 @@
 
 #if defined(Q_OS_WIN32)
     #include "ext-handler.h"
+    #include "repo-service.h"
     #include "utils/registry.h"
 #elif defined(HAVE_FINDER_SYNC_SUPPORT)
     #include "finder-sync/finder-sync-listener.h"
@@ -297,6 +300,16 @@ void SeafileApplet::onDaemonStarted()
 
     msleep(500);
 
+#ifdef Q_OS_WIN
+    connect(rpc_client_, &SeafileRpcClient::localRepoObserved,
+            RepoService::instance(), &RepoService::observeLocalRepo);
+    RepoService::instance()->refreshExplorerNavigation();
+    // Keep Explorer current when the dashboard is hidden and sync continues.
+    auto* explorerRefresh = new QTimer(this);
+    connect(explorerRefresh, &QTimer::timeout, RepoService::instance(), &RepoService::refreshExplorerNavigation);
+    explorerRefresh->start(30000);
+#endif
+
     //
     // load proxy settings (important)
     //
@@ -322,14 +335,26 @@ void SeafileApplet::onDaemonStarted()
     // start ui part
     //
     main_win_ = new MainWindow;
+    connect(account_mgr_, &AccountManager::accountAdded, this, [this](const Account& account) {
+        if (readPreconfigureEntry(kHideConfigurationWizard).toInt())
+            return;
+        QTimer::singleShot(0, this, [this, account] {
+            const Account current = account_mgr_->currentAccount();
+            if (current.isValid() && current == account && current.token == account.token)
+                showSyncManager(current, main_win_, nullptr, true);
+        });
+    });
 
 #if defined(Q_OS_MACOS)
     seafApplet->settingsManager()->setHideDockIcon(seafApplet->settingsManager()->hideDockIcon());
 #endif
 
-#ifdef XCODE_APP
+#if defined(XCODE_APP) || defined(Q_OS_WIN32)
     if (configurator_->firstUse()) {
         settings_mgr_->setAutoStart(true);
+#ifdef Q_OS_WIN32
+        settings_mgr_->setHideMainWindowWhenStarted(true);
+#endif
     }
 #endif
 
@@ -370,7 +395,7 @@ void SeafileApplet::onDaemonStarted()
 
 
 #if defined(Q_OS_WIN32)
-    QTimer::singleShot(kIntervalBeforeShowInitVirtualDialog, this, SLOT(checkInitVDrive()));
+    // Library synchronization is configured explicitly through the dashboard.
     configurator_->installCustomUrlHandler();
 #endif
 
@@ -528,6 +553,8 @@ void SeafileApplet::refreshQss()
 
 #if defined(Q_OS_WIN32)
     loadQss("qt-win.css") || loadQss(":/qt-win.css");
+    if (SecondaryTheme::enabled())
+        loadQss(":/qt-secondary.css");
 #elif defined(Q_OS_LINUX)
     loadQss("qt-linux.css") || loadQss(":/qt-linux.css");
 #else
@@ -851,4 +878,8 @@ void SeafileApplet::onDaemonRestarted()
 
     rpc_client_ = new SeafileRpcClient();
     rpc_client_->tryConnectDaemon();
+#ifdef Q_OS_WIN
+    connect(rpc_client_, &SeafileRpcClient::localRepoObserved,
+            RepoService::instance(), &RepoService::observeLocalRepo);
+#endif
 }

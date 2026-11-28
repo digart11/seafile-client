@@ -9,6 +9,7 @@ class QResizeEvent;
 class QSize;
 
 class CloudView;
+class GlassMainView;
 
 class MainWindow : public QMainWindow
 {
@@ -20,6 +21,9 @@ public:
     void keyPressEvent(QKeyEvent *event);
     void showWindow();
     void hide();
+    bool hasGlassDashboard() const { return glass_view_ != nullptr; }
+    void toggleTrayDashboard(const QRect& trayGeometry);
+    void openCloudFolder();
 
     void readSettings();
     void writeSettings();
@@ -27,7 +31,13 @@ public:
 protected:
     void createActions();
     bool event(QEvent *event);
+    bool eventFilter(QObject *object, QEvent *event) override;
     void changeEvent(QEvent *event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    bool nativeEvent(const QByteArray& type, void *message, qintptr *result) override;
+#else
+    bool nativeEvent(const QByteArray& type, void *message, long *result) override;
+#endif
 
 private slots:
     void refreshQss();
@@ -39,6 +49,8 @@ private:
     Q_DISABLE_COPY(MainWindow)
 
     QPoint getDefaultPosition(const QSize& size);
+    void dismissTrayDashboard();
+    void placeTrayDashboard(const QRect& trayGeometry);
 
     QAction *refresh_qss_action_;
 
@@ -48,6 +60,8 @@ private:
     QTabWidget *main_widget_;
 
     CloudView *cloud_view_;
+    GlassMainView *glass_view_ = nullptr;
+    bool tray_popup_ = false;
 };
 
 #endif  // SEAFILE_MAINWINDOW_H

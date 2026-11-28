@@ -38,6 +38,9 @@ public:
     void setHeader(const QString& key, const QString& value);
 
     virtual void send();
+    // Superseded requests must stop before deferred QObject deletion.
+    void cancel();
+    void requireFreshConnectionEvidence() { fresh_connection_evidence_ = true; }
 
     const QNetworkReply* reply() const;
     const QByteArray replyBody() const;
@@ -86,6 +89,9 @@ private:
     QByteArray post_data_;
 
     SeafileApiClient* api_client_;
+    bool connection_observation_pending_ = false;
+    bool fresh_connection_evidence_ = false;
+    quint64 connection_request_id_ = 0;
 };
 
 #endif // SEAFILE_API_REQUEST_H

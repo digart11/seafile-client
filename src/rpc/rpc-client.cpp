@@ -119,7 +119,7 @@ bool SeafileRpcClient::connectDaemon(bool exit_on_error)
     return true;
 }
 
-int SeafileRpcClient::listLocalRepos(std::vector<LocalRepo> *result)
+int SeafileRpcClient::listLocalRepos(std::vector<LocalRepo> *result, bool resolveAccounts)
 {
     GError *error = NULL;
     GList *repos = seafile_get_repo_list(seafile_rpc_client_, 0, 0, &error);
@@ -134,9 +134,9 @@ int SeafileRpcClient::listLocalRepos(std::vector<LocalRepo> *result)
         result->push_back(LocalRepo::fromGObject((GObject*)ptr->data));
     }
 
-    for (size_t i = 0; i < (*result).size(); i++) {
-        LocalRepo& repo = (*result)[i];
-        repo.account = seafApplet->accountManager()->getAccountByRepo(repo.id, this);
+    if (resolveAccounts) {
+        for (LocalRepo& repo : *result)
+            repo.account = seafApplet->accountManager()->getAccountByRepo(repo.id, this);
     }
 
     g_list_foreach (repos, (GFunc)g_object_unref, NULL);
@@ -229,20 +229,54 @@ int SeafileRpcClient::cloneRepo(const QString& id,
         "int", enc_version,
         "string", toCStr(more_info));
 
-    if (error != NULL) {
-        if (error_ret) {
-            // copy string
-            *error_ret = error->message;
-        }
+    const bool accepted = !error && ret && QString::fromUtf8(ret) == id;
+    if (!accepted && error_ret)
+        *error_ret = error ? QString::fromUtf8(error->message)
+                          : tr("The daemon did not confirm the synchronization task.");
+    if (error)
         g_error_free(error);
-        return -1;
-    }
-
     g_free(ret);
-    return 0;
+    return accepted ? 0 : -1;
 }
 
 int SeafileRpcClient::getLocalRepo(const QString& repo_id, LocalRepo *repo)
+{
+    LocalRepo local;
+    if (readLocalRepo(repo_id, &local) < 0)
+        return -1;
+
+    if (local.isValid()) {
+        getSyncStatus(local);
+        *repo = local;
+    }
+#ifdef Q_OS_WIN
+    emit localRepoObserved(repo_id, local);
+#endif
+    return local.isValid() ? 0 : -1;
+}
+
+#ifdef Q_OS_WIN
+int SeafileRpcClient::readOverlayRepo(const QString& repoId, LocalRepo *repo, bool includeStatus)
+{
+    const int result = readLocalRepo(repoId, repo);
+    if (result == 0 && includeStatus && repo->isValid())
+        readSyncStatus(*repo, false);
+    return result;
+}
+
+int SeafileRpcClient::readOverlayAutoSync()
+{
+    GError *error = nullptr;
+    const int enabled = searpc_client_call__int(seafile_rpc_client_, "seafile_is_auto_sync_enabled", &error, 0);
+    if (error) {
+        g_error_free(error);
+        return -1;
+    }
+    return enabled;
+}
+#endif
+
+int SeafileRpcClient::readLocalRepo(const QString& repo_id, LocalRepo *repo)
 {
     GError *error = NULL;
     GObject *obj = searpc_client_call__object(
@@ -257,14 +291,9 @@ int SeafileRpcClient::getLocalRepo(const QString& repo_id, LocalRepo *repo)
         return -1;
     }
 
-    if (obj == NULL) {
-        return -1;
-    }
-
-    *repo = LocalRepo::fromGObject(obj);
-    g_object_unref(obj);
-
-    getSyncStatus(*repo);
+    *repo = obj ? LocalRepo::fromGObject(obj) : LocalRepo();
+    if (obj)
+        g_object_unref(obj);
     return 0;
 }
 
@@ -367,6 +396,11 @@ bool SeafileRpcClient::hasLocalRepo(const QString& repo_id)
 
 void SeafileRpcClient::getSyncStatus(LocalRepo &repo)
 {
+    readSyncStatus(repo, true);
+}
+
+void SeafileRpcClient::readSyncStatus(LocalRepo& repo, bool includeProgress)
+{
     if (repo.worktree_invalid) {
         qWarning("get a invalid worktree when getting sync status");
         return;
@@ -396,7 +430,7 @@ void SeafileRpcClient::getSyncStatus(LocalRepo &repo)
 
     repo.setSyncState(state, err);
 
-    if (repo.sync_state == LocalRepo::SYNC_STATE_ING) {
+    if (includeProgress && repo.sync_state == LocalRepo::SYNC_STATE_ING) {
         getRepoTransferInfo(repo.id, &repo.transfer_rate, &repo.transfer_percentage, &repo.rt_state);
     }
 
@@ -411,7 +445,7 @@ void SeafileRpcClient::getSyncStatus(LocalRepo &repo)
     g_object_unref(task);
 }
 
-int SeafileRpcClient::getCloneTasks(std::vector<CloneTask> *tasks)
+int SeafileRpcClient::getCloneTasks(std::vector<CloneTask> *tasks, bool includeProgress)
 {
     GError *error = NULL;
     GList *objlist = searpc_client_call__objlist(
@@ -428,16 +462,21 @@ int SeafileRpcClient::getCloneTasks(std::vector<CloneTask> *tasks)
     for (GList *ptr = objlist; ptr; ptr = ptr->next) {
         CloneTask task = CloneTask::fromGObject((GObject *)ptr->data);
 
-        if (task.state == "fetch") {
-            getTransferDetail(&task);
+        if (includeProgress) {
+            if (task.state == "fetch")
+                getTransferDetail(&task);
+            task.translateStateInfo();
         }
-        task.translateStateInfo();
         tasks->push_back(task);
     }
 
     g_list_foreach (objlist, (GFunc)g_object_unref, NULL);
     g_list_free (objlist);
 
+#ifdef Q_OS_WIN
+    if (includeProgress)
+        emit cloneTasksObserved(*tasks);
+#endif
     return 0;
 }
 
@@ -502,13 +541,14 @@ int SeafileRpcClient::cancelCloneTask(const QString& repo_id, QString *err)
                                        &error, 1,
                                        "string", toCStr(repo_id));
 
-    if (ret < 0) {
+    if (error || ret < 0) {
         if (err) {
             *err = error ? error->message : tr("Unknown error");
         }
         if (error) {
             g_error_free(error);
         }
+        return -1;
     }
 
     return ret;
@@ -637,8 +677,13 @@ int SeafileRpcClient::unsync(const QString& repo_id)
                                       "string", toCStr(repo_id));
     if (error) {
         g_error_free(error);
+        return -1;
     }
 
+#ifdef Q_OS_WIN
+    if (ret == 0)
+        emit localRepoDisconnected(repo_id);
+#endif
     return ret;
 }
 
@@ -991,6 +1036,15 @@ bool SeafileRpcClient::getSyncErrors(std::vector<SyncError> *errors, int offset,
         SEAFILE_TYPE_FILE_SYNC_ERROR,
         &error, 2, "int", offset, "int", limit);
 
+    if (error) {
+        qWarning("failed to read synchronization errors: %s", error->message ? error->message : "unknown RPC error");
+        g_error_free(error);
+        if (objlist) {
+            g_list_foreach(objlist, (GFunc)g_object_unref, NULL);
+            g_list_free(objlist);
+        }
+        return false;
+    }
 
     for (GList *ptr = objlist; ptr; ptr = ptr->next) {
         SyncError error = SyncError::fromGObject((GObject *)ptr->data);

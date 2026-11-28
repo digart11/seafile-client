@@ -7,6 +7,8 @@
 #include "api-error.h"
 
 #include "api-request.h"
+#include "connection-state.h"
+#include <atomic>
 
 SeafileApiRequest::SeafileApiRequest(const QUrl& url, Method method,
                                      const QString& token)
@@ -15,13 +17,35 @@ SeafileApiRequest::SeafileApiRequest(const QUrl& url, Method method,
       token_(token)
 {
     api_client_ = new SeafileApiClient;
+    connect(api_client_, &SeafileApiClient::requestSuccess, this, [this](QNetworkReply& reply) {
+        connection_observation_pending_ = false;
+        const int code = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        ConnectionState::observe(url_, token_, code >= 200 && code < 300
+            ? ConnectionState::Succeeded : ConnectionState::OtherFailed, connection_request_id_);
+    });
+    connect(api_client_, SIGNAL(requestSuccess(QNetworkReply&)), this, SLOT(requestSuccess(QNetworkReply&)));
+    connect(api_client_, SIGNAL(networkError(const QNetworkReply::NetworkError&, const QString&)),
+            this, SLOT(onNetworkError(const QNetworkReply::NetworkError&, const QString&)));
+    connect(api_client_, SIGNAL(requestFailed(int)), this, SLOT(onHttpError(int)));
 }
 
 SeafileApiRequest::~SeafileApiRequest()
 {
+    cancel();
     if (api_client_) {
         api_client_->deleteLater();
         api_client_ = nullptr;
+    }
+}
+
+void SeafileApiRequest::cancel()
+{
+    if (connection_observation_pending_)
+        ConnectionState::observe(url_, token_, ConnectionState::Cancelled, connection_request_id_);
+    connection_observation_pending_ = false;
+    if (api_client_) {
+        disconnect(api_client_, nullptr, this, nullptr);
+        api_client_->cancel();
     }
 }
 
@@ -58,6 +82,11 @@ void SeafileApiRequest::setHeader(const QString& key, const QString& value)
 
 void SeafileApiRequest::send()
 {
+    if (connection_observation_pending_) return;
+    static std::atomic<quint64> sequence{0};
+    connection_request_id_ = ++sequence;
+    ConnectionState::observe(url_, token_, ConnectionState::Started, connection_request_id_, fresh_connection_evidence_);
+    connection_observation_pending_ = !token_.isEmpty();
     if (token_.size() > 0) {
         api_client_->setToken(token_);
     }
@@ -90,23 +119,21 @@ void SeafileApiRequest::send()
     }
 
     post_data_.clear();
-    connect(api_client_, SIGNAL(requestSuccess(QNetworkReply&)),
-            this, SLOT(requestSuccess(QNetworkReply&)));
-
-    connect(api_client_, SIGNAL(networkError(const QNetworkReply::NetworkError&, const QString&)),
-            this, SLOT(onNetworkError(const QNetworkReply::NetworkError&, const QString&)));
-
-    connect(api_client_, SIGNAL(requestFailed(int)),
-            this, SLOT(onHttpError(int)));
 }
 
 void SeafileApiRequest::onHttpError(int code)
 {
+    connection_observation_pending_ = false;
+    ConnectionState::observe(url_, token_, code == 401
+        ? ConnectionState::AuthenticationFailed : ConnectionState::OtherFailed, connection_request_id_);
     emit failed(ApiError::fromHttpError(code));
 }
 
 void SeafileApiRequest::onNetworkError(const QNetworkReply::NetworkError& error, const QString& error_string)
 {
+    connection_observation_pending_ = false;
+    ConnectionState::observe(url_, token_, ConnectionEvidence::networkResult(error, api_client_->deliberatelyAborted()),
+                             connection_request_id_);
     emit failed(ApiError::fromNetworkError(error, error_string));
 }
 

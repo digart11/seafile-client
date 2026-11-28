@@ -1,0 +1,335 @@
+diff --git a/common/diff-simple.c b/common/diff-simple.c
+index 359941a49596eb50c94de9d0de691760bb19fea0..3c786a7c9bc46578390c42acdd9b00d474a2f5da 100644
+--- a/common/diff-simple.c
++++ b/common/diff-simple.c
+@@ -565,6 +565,7 @@ diff_resolve_renames (GList **diff_entries)
+         de = p->data;
+         if ((de->status == DIFF_STATUS_DELETED ||
+              de->status == DIFF_STATUS_DIR_DELETED) &&
++            !(de->status == DIFF_STATUS_DELETED && seaf_is_local_desktop_ini (de->name)) &&
+             memcmp (de->sha1, empty_sha1, 20) != 0)
+             g_hash_table_insert (deleted, de->sha1, p);
+     }
+@@ -574,6 +575,7 @@ diff_resolve_renames (GList **diff_entries)
+         de = p->data;
+         if ((de->status == DIFF_STATUS_ADDED ||
+              de->status == DIFF_STATUS_DIR_ADDED) &&
++            !(de->status == DIFF_STATUS_ADDED && seaf_is_local_desktop_ini (de->name)) &&
+             memcmp (de->sha1, empty_sha1, 20) != 0)
+             added = g_list_prepend (added, p);
+     }
+diff --git a/daemon/repo-mgr.c b/daemon/repo-mgr.c
+index 14f925849bd55163c749d3d643193450371e1774..9c54624490996d708cec1c773671566d6d9f5fe5 100644
+--- a/daemon/repo-mgr.c
++++ b/daemon/repo-mgr.c
+@@ -1456,6 +1456,8 @@ gboolean
+ seaf_repo_manager_is_ignored_hidden_file (const char *filename)
+ {
+     GPatternSpec **spec = ignore_patterns;
++    if (seaf_is_local_desktop_ini (filename))
++        return TRUE;
+ 
+     while (*spec) {
+         if (g_pattern_match_string(*spec, filename))
+@@ -1472,6 +1474,9 @@ should_ignore(const char *basepath, const char *filename, void *data)
+     GPatternSpec **spec = ignore_patterns;
+     GList *ignore_list = (GList *)data;
+ 
++    if (seaf_is_local_desktop_ini (filename))
++        return TRUE;
++
+     if (!g_utf8_validate (filename, -1, NULL)) {
+         seaf_warning ("File name %s contains non-UTF8 characters, skip.\n", filename);
+         return TRUE;
+@@ -1634,6 +1639,9 @@ add_file (const char *repo_id,
+     char *base_name = NULL;
+     gboolean record_index_error = TRUE;
+ 
++    if (seaf_is_local_desktop_ini (path))
++        return 0;
++
+     if (seaf->ignore_symlinks && is_symlink(full_path)) {
+         return ret;
+     }
+@@ -2398,6 +2406,12 @@ remove_deleted (struct index_state *istate, const char *worktree, const char *pr
+     for (i = 0; i < istate->cache_nr; ++i) {
+         ce = ce_array[i];
+ 
++        /* Retain already tracked remote metadata. A missing local copy is
++         * intentional, not a cloud deletion. Explicit parent-folder delete
++         * events still use the normal subtree deletion path. */
++        if (!S_ISDIR (ce->ce_mode) && seaf_is_local_desktop_ini (ce->name))
++            continue;
++
+         if (!is_path_writable (repo_id, is_repo_ro, ce->name))
+             continue;
+ 
+@@ -2674,6 +2688,10 @@ add_remain_files (SeafRepo *repo, struct index_state *istate,
+     struct cache_entry *ce;
+ 
+     while ((path = g_queue_pop_head (remain_files)) != NULL) {
++        if (seaf_is_local_desktop_ini (path)) {
++            g_free (path);
++            continue;
++        }
+         full_path = g_build_filename (repo->worktree, path, NULL);
+         if (seaf_stat (full_path, &st) < 0) {
+             seaf_warning ("Failed to stat %s: %s.\n", full_path, strerror(errno));
+@@ -2860,6 +2878,9 @@ update_attributes (SeafRepo *repo,
+     struct cache_entry *ce;
+     SeafStat st;
+ 
++    if (seaf_is_local_desktop_ini (path))
++        return;
++
+     ce = index_name_exists (istate, path, strlen(path), 0);
+     if (!ce)
+         return;
+@@ -5430,7 +5451,7 @@ checkout_file_http (FileTxData *data,
+     char file_id[41];
+     gboolean locked_on_server = FALSE;
+ 
+-    if (no_checkout)
++    if (no_checkout || seaf_is_local_desktop_ini (de->name))
+         return FETCH_CHECKOUT_SUCCESS;
+ 
+     if (should_ignore_on_checkout (de->name, NULL))
+@@ -5728,7 +5749,16 @@ schedule_file_fetch (GThreadPool *tpool,
+     }
+ 
+     IgnoreReason reason;
+-    if (should_ignore_on_checkout (de->name, &reason)) {
++    if (seaf_is_local_desktop_ini (de->name)) {
++        /* Keep the remote index entry but do not fetch or write its content. */
++        skip_fetch = TRUE;
++        if (!should_ignore_on_checkout (de->name, NULL) &&
++            !is_path_case_conflict (worktree, de->name, NULL, no_case_conflict_hash)) {
++            /* Materialize parent directories, even if this is their only file. */
++            char *parent_path = build_checkout_path (worktree, de->name, strlen(de->name));
++            g_free (parent_path);
++        }
++    } else if (should_ignore_on_checkout (de->name, &reason)) {
+         seaf_message ("Path %s is invalid on Windows, skip checkout\n",
+                       de->name);
+         if (reason == IGNORE_REASON_END_SPACE_PERIOD)
+@@ -5763,8 +5793,10 @@ schedule_file_fetch (GThreadPool *tpool,
+         }
+     }
+ 
+-    char *de_name = g_strdup(de->name);
+-    *adding_files = g_list_prepend (*adding_files, de_name);
++    if (!seaf_is_local_desktop_ini (de->name)) {
++        char *de_name = g_strdup(de->name);
++        *adding_files = g_list_prepend (*adding_files, de_name);
++    }
+ 
+     file_task = g_new0 (FileTxTask, 1);
+     file_task->de = de;
+@@ -5959,7 +5991,9 @@ download_files_http (const char *repo_id,
+ 
+         if (!http_task->is_clone) {
+             SyncStatus status;
+-            if (rc == FETCH_CHECKOUT_FAILED)
++            if (seaf_is_local_desktop_ini (de->name))
++                status = SYNC_STATUS_IGNORED;
++            else if (rc == FETCH_CHECKOUT_FAILED)
+                 status = SYNC_STATUS_ERROR;
+             else
+                 status = SYNC_STATUS_SYNCED;
+@@ -6133,6 +6167,10 @@ is_built_in_ignored_file (const char *filename)
+ {
+     GPatternSpec **spec = ignore_patterns;
+ 
++    /* When the whole folder is removed, its local shell metadata may go too. */
++    if (seaf_is_local_desktop_ini (filename))
++        return TRUE;
++
+     while (*spec) {
+         if (g_pattern_match_string(*spec, filename))
+             return TRUE;
+@@ -6777,6 +6815,14 @@ seaf_repo_fetch_and_checkout (HttpTxTask *http_task, const char *remote_head_id)
+             if (!ce)
+                 continue;
+ 
++            if (seaf_is_local_desktop_ini (de->name)) {
++                /* Remote deletion must not touch the machine-local icon. */
++                if (fset)
++                    locked_file_set_remove (fset, de->name, FALSE);
++                remove_from_index_with_prefix (&istate, de->name, NULL);
++                try_add_empty_parent_dir_entry (worktree, &istate, de->name);
++                continue;
++            }
+             if (should_ignore_on_checkout (de->name, NULL)) {
+                 remove_from_index_with_prefix (&istate, de->name, NULL);
+                 try_add_empty_parent_dir_entry (worktree, &istate, de->name);
+@@ -6909,7 +6955,8 @@ seaf_repo_fetch_and_checkout (HttpTxTask *http_task, const char *remote_head_id)
+ 
+     for (ptr = results; ptr; ptr = ptr->next) {
+         de = ptr->data;
+-        if (de->status == DIFF_STATUS_ADDED || de->status == DIFF_STATUS_MODIFIED) {
++        if ((de->status == DIFF_STATUS_ADDED || de->status == DIFF_STATUS_MODIFIED) &&
++            !seaf_is_local_desktop_ini (de->name)) {
+             http_task->total_download += de->size;
+         }
+     }
+@@ -7314,7 +7361,7 @@ check_repo_corrupted_blocks (SeafRepo *repo)
+ 
+     for (i = 0; i < istate.cache_nr; ++i) {
+         ce = ce_array[i];
+-        if (S_ISDIR (ce->ce_mode)) {
++        if (S_ISDIR (ce->ce_mode) || seaf_is_local_desktop_ini (ce->name)) {
+             continue;
+         }
+ 
+diff --git a/daemon/sync-mgr.c b/daemon/sync-mgr.c
+index 75a326bf20c0f02cd0d0c32c6009ad985a5a13c5..31b40d04847be270300805fc38161b1a2ad4a78c 100644
+--- a/daemon/sync-mgr.c
++++ b/daemon/sync-mgr.c
+@@ -2107,7 +2107,10 @@ check_locked_files (void *vdata)
+         locked = value;
+ 
+         success = FALSE;
+-        if (strcmp (locked->operation, LOCKED_OP_UPDATE) == 0)
++        if (seaf_is_local_desktop_ini (path)) {
++            /* Discard stale deferred work for metadata from older clients. */
++            success = locked_file_set_remove (fset, path, TRUE) == 0;
++        } else if (strcmp (locked->operation, LOCKED_OP_UPDATE) == 0)
+             success = handle_locked_file_update (repo, &istate, fset, path, locked, aux);
+         else if (strcmp (locked->operation, LOCKED_OP_DELETE) == 0)
+             success = handle_locked_file_delete (repo, &istate, fset, path, locked);
+diff --git a/lib/net.c b/lib/net.c
+index 18b7d11263858b76af3eb7ae59ba26924693f5f3..26bdf19c468dc33496b3261e643cf4f6c70ce1c3 100644
+--- a/lib/net.c
++++ b/lib/net.c
+@@ -36,7 +36,7 @@
+ #if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+ #include <event2/util.h>
+ #else
+-#include <evutil.h>
++#include <event2/util.h>
+ #endif
+ 
+ #include "net.h"
+diff --git a/lib/net.h b/lib/net.h
+index 49538b06e44e45d6895621900ad03bf412ba6fc5..925f1d08c8e381d046b3f055f29fd4a0cd9aa9df 100644
+--- a/lib/net.h
++++ b/lib/net.h
+@@ -22,7 +22,7 @@
+ #if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+ #include <event2/util.h>
+ #else
+-#include <evutil.h>
++#include <event2/util.h>
+ #endif
+ 
+ #ifdef WIN32
+diff --git a/lib/utils.c b/lib/utils.c
+index 2e880db43d1c672622917722b88d2b19e732e2c8..ed25fdbf203bcfa7158974445d616c849aede937 100644
+--- a/lib/utils.c
++++ b/lib/utils.c
+@@ -829,6 +829,23 @@ has_trailing_space_or_period (const char *path)
+ }
+ #endif
+ 
++gboolean
++seaf_is_local_desktop_ini (const char *path)
++{
++#ifdef WIN32
++    const char *name, *backslash;
++    if (!path)
++        return FALSE;
++    name = strrchr (path, '/');
++    backslash = strrchr (path, '\\');
++    if (backslash && (!name || backslash > name))
++        name = backslash;
++    return g_ascii_strcasecmp (name ? name + 1 : path, "desktop.ini") == 0;
++#else
++    return FALSE;
++#endif
++}
++
+ gboolean
+ should_ignore_on_checkout (const char *file_path, IgnoreReason *ignore_reason)
+ {
+diff --git a/lib/utils.h b/lib/utils.h
+index 885c5e27fad2afad6f7c31503bad832577b4c58f..6f06302271e4c58a0d716c18268c3d819a13133d 100644
+--- a/lib/utils.h
++++ b/lib/utils.h
+@@ -26,7 +26,7 @@
+ #if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+ #include <event2/util.h>
+ #else
+-#include <evutil.h>
++#include <event2/util.h>
+ #endif
+ 
+ #ifdef __linux__
+@@ -164,6 +164,9 @@ seaf_pipe_close (seaf_pipe_t fd);
+ ssize_t seaf_pipe_readn (seaf_pipe_t fd, void *vptr, size_t n);
+ ssize_t seaf_pipe_writen (seaf_pipe_t fd, const void *vptr, size_t n);
+ 
++/* Windows Explorer metadata is local to each worktree. */
++gboolean seaf_is_local_desktop_ini (const char *path);
++
+ typedef enum IgnoreReason {
+     IGNORE_REASON_END_SPACE_PERIOD = 0,
+     IGNORE_REASON_INVALID_CHARACTER = 1,
+diff --git a/seafile.vcxproj b/seafile.vcxproj
+index b94bb254007c0f86400b0cc6e75578580a26f877..c62145e42de6f3d713ece51315cdcf90366ea622 100644
+--- a/seafile.vcxproj
++++ b/seafile.vcxproj
+@@ -1,4 +1,4 @@
+-<?xml version="1.0" encoding="utf-8"?>
++﻿<?xml version="1.0" encoding="utf-8"?>
+ <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+     <ProjectConfiguration Include="Debug|Win32">
+@@ -116,14 +116,14 @@
+       <PreprocessorDefinitions>WIN32;UNICODE;WIN32_LEAN_AND_MEAN;SEAFILE_CLIENT;PACKAGE_VERSION="9.0.22";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+       <ConformanceMode>false</ConformanceMode>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+-      <AdditionalIncludeDirectories>$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\libsearpc\lib;$(ProjectDir)common;$(ProjectDir)include;$(ProjectDir)daemon;$(ProjectDir)lib;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
++      <AdditionalIncludeDirectories>$(ProjectDir)vcpkg_installed\x64-windows\include;$(ProjectDir)vcpkg_installed\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\deps\x64-windows\include;$(ProjectDir)..\deps\x64-windows\include\glib-2.0;$(ProjectDir)..\deps\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\libsearpc\lib;$(ProjectDir)common;$(ProjectDir)include;$(ProjectDir)daemon;$(ProjectDir)lib;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+     </ClCompile>
+     <Link>
+       <SubSystem>Console</SubSystem>
+       <GenerateDebugInformation>DebugFastLink</GenerateDebugInformation>
+-      <AdditionalLibraryDirectories>$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+-      <AdditionalDependencies>ws2_32.lib;Psapi.lib;Rpcrt4.lib;Crypt32.lib;libsearpc.lib;websockets.lib;%(AdditionalDependencies)</AdditionalDependencies>
++      <AdditionalLibraryDirectories>$(ProjectDir)vcpkg_installed\x64-windows\debug\lib;$(ProjectDir)..\libsearpc\x64\Debug;$(ProjectDir)..\deps\x64-windows\debug\lib;$(ProjectDir)..\libsearpc\x64\Debug;$(OutDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
++      <AdditionalDependencies>argon2.lib;sqlite3.lib;libcurl-d.lib;libssl.lib;libcrypto.lib;event_cored.lib;event_extrad.lib;getopt.lib;zd.lib;ws2_32.lib;Psapi.lib;Rpcrt4.lib;Crypt32.lib;libsearpc.lib;websockets.lib;glib-2.0.lib;gobject-2.0.lib;gio-2.0.lib;jansson_d.lib;pthreadVC3d.lib;%(AdditionalDependencies)</AdditionalDependencies>
+     </Link>
+   </ItemDefinitionGroup>
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+@@ -161,10 +161,10 @@
+       <IntrinsicFunctions>false</IntrinsicFunctions>
+       <SDLCheck>
+       </SDLCheck>
+-      <PreprocessorDefinitions>WIN32;PACKAGE_VERSION="9.0.22";WIN32_LEAN_AND_MEAN;UNICODE;SEAFILE_CLIENT;ENABLE_BREAKPAD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
++      <PreprocessorDefinitions>WIN32;PACKAGE_VERSION="9.0.22";WIN32_LEAN_AND_MEAN;UNICODE;SEAFILE_CLIENT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+       <ConformanceMode>false</ConformanceMode>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+-      <AdditionalIncludeDirectories>$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\libsearpc\lib;$(ProjectDir);$(ProjectDir)common;$(ProjectDir)lib;$(ProjectDir)include;$(ProjectDir)daemon;$(ProjectDir)..\breakpad\src;$(ProjectDir)..\libwebsockets\build\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
++      <AdditionalIncludeDirectories>$(ProjectDir)vcpkg_installed\x64-windows\include;$(ProjectDir)vcpkg_installed\x64-windows\include\glib-2.0;$(ProjectDir)vcpkg_installed\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\deps\x64-windows\include;$(ProjectDir)..\deps\x64-windows\include\glib-2.0;$(ProjectDir)..\deps\x64-windows\lib\glib-2.0\include;$(ProjectDir)..\libsearpc\lib;$(ProjectDir);$(ProjectDir)common;$(ProjectDir)lib;$(ProjectDir)include;$(ProjectDir)daemon;$(ProjectDir)..\breakpad\src;$(ProjectDir)..\libwebsockets\build\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+     </ClCompile>
+@@ -175,8 +175,8 @@
+       <OptimizeReferences>
+       </OptimizeReferences>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+-      <AdditionalLibraryDirectories>$(ProjectDir)..\libsearpc\x64\Release\;$(ProjectDir)..\breakpad\src\client\windows\Release\lib\;$(ProjectDir)..\libwebsockets\build\lib\Release\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+-      <AdditionalDependencies>ws2_32.lib;Psapi.lib;Rpcrt4.lib;Crypt32.lib;libsearpc.lib;common.lib;crash_generation_client.lib;exception_handler.lib;websockets.lib;%(AdditionalDependencies)</AdditionalDependencies>
++      <AdditionalLibraryDirectories>$(ProjectDir)vcpkg_installed\x64-windows\lib;$(ProjectDir)..\libsearpc\x64\Release;$(ProjectDir)vcpkg_installed\x64-windows\lib;$(ProjectDir)..\libsearpc\x64\Release;$(ProjectDir)..\libsearpc\x64\Release\;$(ProjectDir)..\breakpad\src\client\windows\Release\lib\;$(ProjectDir)..\libwebsockets\build\lib\Release\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
++      <AdditionalDependencies>glib-2.0.lib;gobject-2.0.lib;gio-2.0.lib;jansson.lib;pthreadVC3.lib;sqlite3.lib;libcurl.lib;libssl.lib;libcrypto.lib;event_core.lib;event_extra.lib;getopt.lib;websockets.lib;argon2.lib;z.lib;ws2_32.lib;Psapi.lib;Rpcrt4.lib;Crypt32.lib;libsearpc.lib;%(AdditionalDependencies)</AdditionalDependencies>
+       <PerUserRedirection>false</PerUserRedirection>
+     </Link>
+   </ItemDefinitionGroup>
+@@ -282,4 +282,4 @@
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+   <ImportGroup Label="ExtensionTargets">
+   </ImportGroup>
+-</Project>
++</Project>
+\ No newline at end of file

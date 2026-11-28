@@ -13,6 +13,8 @@
 #include "rpc/rpc-client.h"
 #include "ui/create-repo-dialog.h"
 #include "ui/repos-tab.h"
+#include "sync-destination.h"
+#include "sync-paths.h"
 
 #ifdef Q_OS_WIN32
 #include "utils/utils-win.h"
@@ -158,13 +160,9 @@ bool CreateRepoDialog::validateInputs()
     QString passwdAgain;
     bool encrypted;
 
-    path = mDirectory->text();
-    if (path.isEmpty()) {
-        seafApplet->warningBox(tr("Please choose the directory to sync"), this);
-        return false;
-    }
-    if (!QDir(path).exists()) {
-        seafApplet->warningBox(tr("The folder %1 does not exist").arg(path), this);
+    path = SyncPaths::resolved(mDirectory->text());
+    if (!SyncDestination::writableDirectory(path)) {
+        seafApplet->warningBox(tr("Choose an existing folder with permission to read and create files and subfolders."), this);
         return false;
     }
 
@@ -193,24 +191,27 @@ bool CreateRepoDialog::validateInputs()
     }
 
     QString error;
-    if (seafApplet->rpcClient()->checkPathForClone(path, &error) < 0) {
-        if (error.isEmpty()) {
-            error = tr("Unknown error");
-        }
-        seafApplet->warningBox(translateErrorMsg(error), this);
+    if (!SyncDestination::validateWorktree(path, QString(), &error)) {
+        seafApplet->warningBox(error, this);
         return false;
     }
 
     name_ = mName->text().trimmed();
-    path_ = mDirectory->text();
+    path_ = path;
+    mDirectory->setText(QDir::toNativeSeparators(path_));
     return true;
 }
 
 void CreateRepoDialog::createSuccess(const RepoDownloadInfo& info)
 {
     QString error;
+    if (!SyncDestination::writableDirectory(path_) ||
+        !SyncPaths::same(path_, SyncPaths::resolved(path_))) {
+        error = tr("The destination changed or became unavailable.");
+    }
 
-    int ret = seafApplet->rpcClient()->cloneRepo(
+    if (error.isEmpty() && SyncDestination::validateWorktree(path_, info.repo_id, &error) &&
+        seafApplet->rpcClient()->cloneRepo(
         info.repo_id,
         info.repo_version,
         info.repo_name,
@@ -222,16 +223,17 @@ void CreateRepoDialog::createSuccess(const RepoDownloadInfo& info)
         info.random_key,
         info.enc_version,
         info.more_info,
-        &error);
-
-    if (ret < 0) {
-        error = translateErrorMsg(error);
-        seafApplet->warningBox(tr("Failed to add download task:\n %1").arg(error), this);
-        setAllInputsEnabled(true);
-    } else {
+        &error) >= 0) {
         repos_tab_->refresh();
         done(QDialog::Accepted);
+        return;
     }
+
+    seafApplet->warningBox(tr("The library was created on the server. Local sync could not start. "
+                              "Open the Libraries list to choose a sync location.\n%1")
+                              .arg(translateErrorMsg(error)), this);
+    repos_tab_->refresh();
+    reject();
 }
 
 void CreateRepoDialog::createFailed(const ApiError& error)

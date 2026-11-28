@@ -16,7 +16,7 @@
  */
 class ServerRepo {
 public:
-    ServerRepo() : encrypted(false), readonly(false), _virtual(false), group_id (0) {};
+    ServerRepo() : size(-1), encrypted(false), readonly(false), _virtual(false), group_id(0) {}
 
     QString id;
     QString name;

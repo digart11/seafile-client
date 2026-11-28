@@ -35,7 +35,7 @@ RepoDetailDialog::RepoDetailDialog(const ServerRepo &repo, QWidget *parent)
 
     mTimeLabel->setText(translateCommitTime(repo.mtime));
     mOwnerLabel->setText(QString("%1 (%2)").arg(repo.owner_name).arg(repo.owner));
-    mSizeLabel->setText(readableFileSize(repo.size));
+    mSizeLabel->setText(repo.size >= 0 ? readableFileSize(repo.size) : tr("Unavailable"));
 
     LocalRepo lrepo;
     seafApplet->rpcClient()->getLocalRepo(repo.id, &lrepo);

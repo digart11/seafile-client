@@ -5,6 +5,8 @@
 #include <QList>
 #include <QUrl>
 #include <QHash>
+#include <QElapsedTimer>
+#include "account-storage.h"
 
 #include "utils/singleton.h"
 
@@ -13,6 +15,7 @@ class QTimer;
 class FetchAccountInfoRequest;
 class ApiError;
 class AccountInfo;
+class Account;
 
 
 class AccountInfoService : public QObject
@@ -23,6 +26,10 @@ class AccountInfoService : public QObject
 public:
     void start();
     void stop();
+    bool storageCached(const Account& account) const;
+    bool storageFailed(const Account& account) const;
+signals:
+    void storageChanged();
 
 public slots:               
     void refresh();
@@ -36,6 +43,9 @@ private:
     AccountInfoService(QObject *parent=0);
 
     QTimer *refresh_timer_;
+    QHash<QString, FetchAccountInfoRequest*> pending_;
+    QHash<QString, AccountStorage::RefreshState> storage_states_;
+    QElapsedTimer clock_;
 };
 
 

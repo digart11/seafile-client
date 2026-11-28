@@ -316,10 +316,12 @@ void AccountManager::setCurrentAccount(const Account& account)
             //s2fa_token
             new_account.s2fa_token.toUtf8().data());
     }
-    sqlite_query_exec(db, zql);
+    const bool saved = sqlite_query_exec(db, zql) == 0;
     sqlite3_free(zql);
 
     emit accountsChanged();
+    if (!account_exist && saved)
+        emit accountAdded(new_account);
 }
 
 int AccountManager::removeAccount(const Account& account)

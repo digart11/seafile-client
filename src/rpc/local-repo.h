@@ -45,6 +45,7 @@ public:
     QString rt_state;
     QString sync_state_str;
     QString sync_error_str;
+    int sync_error_code = SYNC_ERROR_ID_NO_ERROR;
     QString sync_error_detail;
     int transfer_percentage;
     int transfer_rate;

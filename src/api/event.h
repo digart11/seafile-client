@@ -18,8 +18,13 @@ public:
     QString commit_id;
     QString desc;
     QString op_desc;
-    qint64 timestamp;
-    bool is_use_new_activities_api;
+    qint64 timestamp = 0;
+    bool is_use_new_activities_api = false;
+    // Structured server activity only; not evidence of local transfer completion.
+    QString path;
+    QString file_name;
+    QString object_type;
+    qint64 file_size = -1;
 
     // true for events like a file upload by unregistered user from a
     // uploadable link

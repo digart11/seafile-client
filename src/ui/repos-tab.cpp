@@ -131,6 +131,13 @@ std::vector<QAction*> ReposTab::getToolBarActions()
     return repos_tree_->getToolBarActions();
 }
 
+bool ReposTab::showLibraryMenu(const QString& repo_id, const QPoint& global_pos)
+{
+    // Clear a legacy search filter so a dashboard-selected library is actionable.
+    filter_text_->clear();
+    return repos_tree_->showLibraryMenu(repo_id, global_pos);
+}
+
 void ReposTab::showLoadingView()
 {
     filter_text_->setVisible(false);

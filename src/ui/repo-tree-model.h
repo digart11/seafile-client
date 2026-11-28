@@ -59,6 +59,9 @@ public:
     void clear();
 
     void setTreeView(RepoTreeView *view) { tree_view_ = view; }
+    // A glass card is visible even when its original tree category is collapsed.
+    void setDashboardActive(bool active) { dashboard_active_ = active; }
+    void setDashboardRepository(const QString& id) { dashboard_repo_id_ = id; }
     RepoTreeView* treeView() { return tree_view_; }
 
     void updateRepoItemAfterSyncNow(const QString& repo_id);
@@ -108,6 +111,8 @@ private:
     QTimer *refresh_local_timer_;
 
     RepoTreeView *tree_view_;
+    bool dashboard_active_ = false;
+    QString dashboard_repo_id_;
 };
 
 /**

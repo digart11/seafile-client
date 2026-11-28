@@ -22,7 +22,9 @@ ServerRepo ServerRepo::fromJSON(const json_t *json, json_error_t */* error */)
     repo.description = getStringFromJson(json, "desc");
 
     repo.mtime = json_integer_value(json_object_get(json, "mtime"));
-    repo.size = json_integer_value(json_object_get(json, "size"));
+    const json_t* size = json_object_get(json, "size");
+    if (json_is_integer(size) && json_integer_value(size) >= 0)
+        repo.size = json_integer_value(size);
     repo.root = getStringFromJson(json, "root");
     repo.head_commit_id = getStringFromJson(json, "head_commit_id");
 

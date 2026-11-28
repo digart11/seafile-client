@@ -15,6 +15,7 @@
 #include "server-status-service.h"
 
 #include "api-client.h"
+#include "connection-evidence.h"
 
 namespace {
 
@@ -69,6 +70,7 @@ SeafileApiClient::SeafileApiClient(QObject *parent)
 void SeafileApiClient::doAbort()
 {
     if (reply_ && reply_->isRunning()) {
+        deliberate_abort_ = true;
         qWarning("aborting api request %s on network error", toCStr(reply_->url().toString()));
         reply_->abort();
     }
@@ -102,6 +104,7 @@ void SeafileApiClient::prepareRequest(QNetworkRequest *req)
 
 void SeafileApiClient::get(const QUrl& url)
 {
+    deliberate_abort_ = false;
     QNetworkRequest request(url);
     prepareRequest(&request);
 
@@ -122,6 +125,7 @@ void SeafileApiClient::get(const QUrl& url)
 
 void SeafileApiClient::post(const QUrl& url, const QByteArray& data, bool is_put)
 {
+    deliberate_abort_ = false;
     body_ = data;
     QNetworkRequest request(url);
     prepareRequest(&request);
@@ -145,6 +149,7 @@ void SeafileApiClient::post(const QUrl& url, const QByteArray& data, bool is_put
 
 void SeafileApiClient::deleteResource(const QUrl& url, const QByteArray& data)
 {
+    deliberate_abort_ = false;
     body_ = data;
     QNetworkRequest request(url);
     prepareRequest(&request);
@@ -219,7 +224,7 @@ void SeafileApiClient::onSslErrors(const QList<QSslError>& errors)
                     mgr->saveCertificate(url, cert);
                 }
             } else {
-                reply_->abort();
+                doAbort();
                 break;
             }
             break;
@@ -230,7 +235,12 @@ void SeafileApiClient::onSslErrors(const QList<QSslError>& errors)
 void SeafileApiClient::httpRequestFinished()
 {
     int code = reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (code == 0 && reply_->error() != QNetworkReply::NoError) {
+    if (reply_->error() == QNetworkReply::OperationCanceledError && deliberate_abort_) {
+        // Explicit cancellation is not a server/network outage.
+        emit networkError(reply_->error(), reply_->errorString());
+        return;
+    }
+    if (ConnectionEvidence::transportFailure(code, reply_->error())) {
         if (NetworkManager::instance()->shouldRetry(reply_->error())) {
             qWarning("[api] network proxy error, retrying\n");
             resendRequest(reply_->url());

@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 
 #include "account.h"
+#include "account-storage.h"
 
 #include "api-error.h"
 #include "commit-details.h"
@@ -558,6 +559,7 @@ GetEventsRequestV2::GetEventsRequestV2(const Account& account, int page, int per
                         account.token)
 {
     setUrlParam("page", QString::number(page));
+    setUrlParam("per_page", QString::number(qBound(1, perpage, 100)));
     setUrlParam("avatar_size", QString::number(avatar_size));
 }
 
@@ -574,6 +576,18 @@ void GetEventsRequestV2::requestSuccess(QNetworkReply& reply)
     QScopedPointer<json_t, JsonPointerCustomDeleter> json(root);
 
     json_t* array = json_object_get(json.data(), "events");
+    if (!json_is_array(array)) {
+        emit failed(ApiError::fromJsonError());
+        return;
+    }
+    for (size_t i = 0; i < json_array_size(array); ++i) {
+        const json_t *event = json_array_get(array, i);
+        if (!json_is_object(event) || !json_is_string(json_object_get(event, "repo_id")) ||
+            !json_is_string(json_object_get(event, "obj_type")) || !json_is_string(json_object_get(event, "time"))) {
+            emit failed(ApiError::fromJsonError());
+            return;
+        }
+    }
     std::vector<SeafEvent> events = SeafEvent::listFromJSON(array, &error, true);
 
     emit success(events);
@@ -1011,7 +1025,8 @@ void FetchAccountInfoRequest::requestSuccess(QNetworkReply& reply)
 {
     json_error_t error;
     json_t* root = parseJSON(reply, &error);
-    if (!root) {
+    if (!root || !json_is_object(root)) {
+        if (root) { json_decref(root); error.text[0] = '\0'; }
         qWarning("FetchAccountInfoRequest: failed to parse json:%s\n",
                  error.text);
         emit failed(ApiError::fromJsonError());
@@ -1026,8 +1041,8 @@ void FetchAccountInfoRequest::requestSuccess(QNetworkReply& reply)
     info.email = dict["email"].toString();
     info.name = dict["name"].toString();
     info.contact_email = dict["contact_email"].toString();
-    info.totalStorage = dict["total"].toLongLong();
-    info.usedStorage = dict["usage"].toLongLong();
+    info.totalStorage = AccountStorage::byteCount(dict.value("total"), true);
+    info.usedStorage = AccountStorage::byteCount(dict.value("usage"));
     if (info.name.isEmpty()) {
         info.name = dict["nickname"].toString();
     }

@@ -6,6 +6,11 @@
     <file>images/account.png</file>
     <file>images/account@2x.png</file>
     <file>images/folder.png</file>
+    <file>images/secondary-check.png</file>
+    <file>images/secondary-check@2x.png</file>
+    <file>images/secondary-partial.png</file>
+    <file>images/secondary-partial@2x.png</file>
+    <file>images/sea.ico</file>
     <file>images/loading-spinner.gif</file>
     <file>images/daemon_up.png</file>
     <file>images/daemon_down.png</file>
@@ -222,6 +227,7 @@
     <file>images/toolbar/sorts@2x.png</file>
     <file>qt.css</file>
     <file>qt-win.css</file>
+    <file>qt-secondary.css</file>
     <file>qt-mac.css</file>
     <file>i18n/seafile_ca.qm</file>
     <file>i18n/seafile_de_DE.qm</file>
