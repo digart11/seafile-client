@@ -1,8 +1,11 @@
 #include "selective-sync-dialog.h"
 
 #include <QtWidgets>
+#include <QStorageInfo>
+#include "sync-selection.h"
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 #include "account-scope.h"
 #include "account-mgr.h"
@@ -25,7 +28,7 @@
 #endif
 
 namespace {
-enum ItemRole { PathRole = Qt::UserRole, LoadedRole, LoadingRole, RepoIdRole, DisplayCheckRole };
+enum ItemRole { PathRole = Qt::UserRole, LoadedRole, LoadingRole, RepoIdRole, DisplayCheckRole, DirectFilesRole };
 
 bool overlapsServerPath(const QString& first, const QString& second)
 {
@@ -89,6 +92,10 @@ public:
     SelectiveSyncDialog(const Account& account, const ServerRepo& repo, bool setup, QWidget* parent, bool managed = false)
         : QDialog(parent), account_(account), repo_(repo), setup_(setup), managed_(managed)
     {
+        // Managed workers are never shown. Avoid creating a hidden widget
+        // tree and making a second state query for every selected library.
+        if (managed_)
+            return;
         setWindowTitle(setup ? tr("Set up library synchronization") : tr("Select folders to sync"));
         resize(720, 530);
         auto* layout = new QVBoxLayout(this);
@@ -228,10 +235,8 @@ public:
             }
         });
         refreshState();
-        if (!managed) {
-            root_->setExpanded(true);
-            loadFolders(root_);
-        }
+        root_->setExpanded(true);
+        loadFolders(root_);
     }
 
     bool queuedFolders() const { return queuedFolders_; }
@@ -405,7 +410,7 @@ private:
     // Explicit new selections are separate from the displayed live sync state.
     static bool covers(const QString& parent, const QString& path)
     {
-        return parent == "/" || parent == path || path.startsWith(parent + '/');
+        return SyncSelection::covers(parent, path);
     }
 
     bool overlapsActive(const QString& path) const
@@ -708,7 +713,8 @@ private:
 
     void startWholeLibrary()
     {
-        status_->setText(tr("Preparing whole-library synchronization…"));
+        if (!managed_)
+            status_->setText(tr("Preparing whole-library synchronization…"));
         auto* request = new DownloadRepoRequest(account_, repo_.id, repo_.readonly);
         request->setParent(this);
         connect(request, &SeafileApiRequest::failed, this, [this, request](const ApiError& error) {
@@ -820,10 +826,12 @@ private:
         pending_ = paths;
         batchQueued_ = 0;
         busy_ = true;
-        tree_->setEnabled(false);
-        browse_->setEnabled(false);
-        localRoot_->setEnabled(false);
-        updateButtons();
+        if (!managed_) {
+            tree_->setEnabled(false);
+            browse_->setEnabled(false);
+            localRoot_->setEnabled(false);
+            updateButtons();
+        }
         if (paths == QStringList{"/"})
             startWholeLibrary();
         else
@@ -842,7 +850,8 @@ private:
             finishBatch(error);
             return;
         }
-        status_->setText(tr("Preparing %1…").arg(path));
+        if (!managed_)
+            status_->setText(tr("Preparing %1…").arg(path));
         auto* request = new CreateSubrepoRequest(account_, path.section('/', -1), repo_.id, path, password_);
         request->setParent(this);
         connect(request, &SeafileApiRequest::failed, this, [this, request, path](const ApiError& failure) {
@@ -940,7 +949,8 @@ private:
 #ifdef Q_OS_WIN
         service->refreshExplorerNavigation();
 #endif
-        refreshState();
+        if (!managed_)
+            refreshState();
         startNext();
     }
 
@@ -1019,14 +1029,14 @@ private:
     QSet<QString> mergePaths_;
     bool mergeConfirmed_ = false;
     std::function<void(const QString&)> completion_;
-    QTreeWidget *tree_, *active_;
-    QTreeWidgetItem* root_;
-    QLabel *treeMessage_, *status_;
-    QLabel* selectionNote_;
-    QPlainTextEdit* preview_;
-    QPushButton *start_, *stop_;
-    QLineEdit* localRoot_;
-    QPushButton* browse_;
+    QTreeWidget *tree_ = nullptr, *active_ = nullptr;
+    QTreeWidgetItem* root_ = nullptr;
+    QLabel *treeMessage_ = nullptr, *status_ = nullptr;
+    QLabel* selectionNote_ = nullptr;
+    QPlainTextEdit* preview_ = nullptr;
+    QPushButton *start_ = nullptr, *stop_ = nullptr;
+    QLineEdit* localRoot_ = nullptr;
+    QPushButton* browse_ = nullptr;
     QString batchRoot_;
     QStringList pending_;
     QSet<QString> selectedPaths_;
@@ -1102,10 +1112,10 @@ public:
                           ? QPalette::Highlight : QPalette::Base));
         painter->setRenderHint(QPainter::Antialiasing);
         const QRectF box = QRectF(rect).adjusted(0.8, 0.8, -0.8, -0.8);
-        painter->setPen(QPen(QColor("#609EF0"), 1.3));
-        painter->setBrush(styled.checkState == Qt::Unchecked ? QColor("#151B23") : QColor("#609EF0"));
+        painter->setPen(QPen(QColor("#89E2CC"), 1.3));
+        painter->setBrush(styled.checkState == Qt::Unchecked ? QColor("#20232A") : QColor("#89E2CC"));
         painter->drawRoundedRect(box, 2.5, 2.5);
-        painter->setPen(QPen(QColor("#101B2B"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter->setPen(QPen(QColor("#142627"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         const auto point = [&box](qreal x, qreal y) { return QPointF(box.x() + box.width()*x, box.y() + box.height()*y); };
         if (styled.checkState == Qt::PartiallyChecked)
             painter->drawLine(point(.25, .5), point(.75, .5));
@@ -1131,23 +1141,44 @@ class SyncManager : public QDialog {
     enum Column { NameColumn, StatusColumn, SizeColumn, DestinationColumn };
 
 public:
-    SyncManager(const Account& account, QWidget* parent, const ServerRepo* preferred, bool firstLogin)
+    SyncManager(const Account& account, QWidget* parent, const ServerRepo* preferred, bool firstLogin,
+                const QString& parentFolder)
         : QDialog(parent), account_(account), preferred_(preferred ? preferred->id : QString()),
-          folderIcon_(managerIcon(QColor("#F0A34A"), true)), syncIcon_(managerIcon(QColor("#68CE8B"), false))
+          parentFolder_(parentFolder), setup_(firstLogin),
+          folderIcon_(managerIcon(QColor("#F1B875"), true)), syncIcon_(managerIcon(QColor("#89E2CC"), false))
     {
         setWindowTitle(firstLogin ? tr("Set up synchronization") : tr("Manage synchronization"));
-        resize(810, 520);
+        resize(816, 564);
         setSizeGripEnabled(true);
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(16, 16, 16, 16);
-        layout->setSpacing(12);
+        layout->setSpacing(8);
+
+        auto* tools = new QHBoxLayout;
+        search_ = new QLineEdit;
+        search_->setPlaceholderText(tr("Find a library"));
+        search_->setAccessibleName(tr("Filter libraries by name"));
+        search_->setClearButtonEnabled(true);
+        selectAll_ = new QPushButton(tr("Select all"));
+        deselectAll_ = new QPushButton(tr("Deselect all"));
+        for (auto* button : {selectAll_, deselectAll_}) {
+            button->setAutoDefault(false);
+            button->setToolTip(tr("Applies to visible, eligible libraries without existing sync jobs."));
+        }
+        tools->addWidget(search_, 1);
+        tools->addWidget(selectAll_);
+        tools->addWidget(deselectAll_);
+        layout->addLayout(tools);
+        connect(search_, &QLineEdit::textChanged, this, [this] { filterLibraries(); });
+        connect(selectAll_, &QPushButton::clicked, this, [this] { selectVisible(true); });
+        connect(deselectAll_, &QPushButton::clicked, this, [this] { selectVisible(false); });
         tree_ = new QTreeWidget;
         tree_->setObjectName("syncManagerTree");
         tree_->setAccessibleName(tr("Libraries and folders to synchronize"));
         tree_->setHeaderLabels({tr("Library or folder"), tr("Status"), tr("Size"), tr("Local destination")});
         tree_->header()->setStretchLastSection(false);
         tree_->header()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
-        tree_->setColumnWidth(StatusColumn, 126);
+        tree_->setColumnWidth(StatusColumn, 150);
         tree_->setColumnWidth(SizeColumn, 90);
         tree_->setColumnWidth(DestinationColumn, 235);
         tree_->setUniformRowHeights(true);
@@ -1183,15 +1214,21 @@ public:
         unlockLayout->addWidget(unlock_);
         layout->addWidget(passwordRow_);
 
+        estimate_ = new QLabel;
+        estimate_->setTextFormat(Qt::PlainText);
+        estimate_->setWordWrap(true);
+        estimate_->setToolTip(tr("New whole-library content uses server sizes. Partial selections, existing data and temporary space can change disk requirements."));
+        layout->addWidget(estimate_);
         message_ = new QLabel(tr("Loading libraries…"));
         message_->setTextFormat(Qt::PlainText);
         message_->setWordWrap(true);
         layout->addWidget(message_);
         buttons_ = new QDialogButtonBox(QDialogButtonBox::Cancel);
         buttons_->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-        save_ = buttons_->addButton(firstLogin ? tr("Finish") : tr("Save"), QDialogButtonBox::AcceptRole);
+        save_ = buttons_->addButton(firstLogin ? tr("Review and sync…") : tr("Review changes…"), QDialogButtonBox::AcceptRole);
         save_->setProperty("primaryAction", true);
-        save_->setDefault(true);
+        save_->setAutoDefault(false);
+        connect(destination_, &QLineEdit::editingFinished, this, [this] { updateFreeSpace(); });
         layout->addWidget(buttons_);
 
         connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) { loadFolders(item); });
@@ -1203,6 +1240,8 @@ public:
         connect(tree_, &QTreeWidget::currentItemChanged, this, [this] { updateEditor(); });
         connect(destination_, &QLineEdit::textEdited, this, [this](const QString& value) {
             if (auto* library = libraryFor(tree_->currentItem())) {
+                freeSpace_.clear();
+                freeSpacePath_.clear();
                 library->destination = QDir::fromNativeSeparators(value);
                 render(*library);
                 updateButtons();
@@ -1251,6 +1290,7 @@ private:
         QString destination;
         QString password;
         bool blocked = false;
+        bool defaultEligible = false;
     };
     struct Plan {
         QString id;
@@ -1262,7 +1302,7 @@ private:
 
     static bool covers(const QString& parent, const QString& path)
     {
-        return parent == "/" || parent == path || path.startsWith(parent + '/');
+        return SyncSelection::covers(parent, path);
     }
 
     static QSet<QString> pathsOf(const QList<SyncJob>& jobs)
@@ -1373,9 +1413,15 @@ private:
                     if (job.path == "/")
                         library.destination = job.worktree;
                 if (library.actual.isEmpty() && library.destination.isEmpty() && SyncPaths::validFolderName(repo.name))
-                    library.destination = QDir(CloudFolder::defaultSyncParent()).filePath(repo.name);
+                    library.destination = QDir(parentFolder_).filePath(repo.name);
                 libraries_.insert(repo.id, library);
             }
+            // A collision needs an explicit destination decision. Never
+            // preselect either side of a case-insensitive name collision.
+            QHash<QString, int> destinations;
+            for (const auto& library : std::as_const(libraries_))
+                ++destinations[library.destination.toCaseFolded()];
+
             for (auto it = libraries_.begin(); it != libraries_.end();) {
                 if (internalIds_.contains(it.key())) {
                     it = libraries_.erase(it);
@@ -1397,7 +1443,20 @@ private:
                     ++it;
                     continue;
                 }
-                it->root->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+                const bool wholeOnly = it->repo.isVirtual() ||
+                    (account_.serverInfo.majorVersion != 0 && !account_.isAtLeastVersion(4, 1, 0));
+                if (!wholeOnly)
+                    it->root->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+                if (it->actual.isEmpty()) {
+                    const QString expected = QDir(parentFolder_).filePath(it->repo.name);
+                    it->defaultEligible = SyncSelection::canPreselect(
+                        it->repo.permission, it->repo.encrypted,
+                        SyncPaths::validFolderName(it->repo.name) && it->destination == expected,
+                        destinations.value(it->destination.toCaseFolded()) == 1) &&
+                        !SyncPaths::occupied(it->destination);
+                    if (firstLogin && it->defaultEligible)
+                        it->desired.insert(QStringLiteral("/"));
+                }
                 for (const auto& job : it->actual) {
                     if (job.path == "/")
                         continue;
@@ -1418,8 +1477,9 @@ private:
             } else if (tree_->topLevelItemCount()) {
                 tree_->setCurrentItem(tree_->topLevelItem(0));
             }
+            filterLibraries();
             message_->setText(libraries_.isEmpty() ? tr("No libraries are available.")
-                : tr("Partial selection skips files directly inside partly checked folders, including the library root."));
+                : tr("Partly checked folders skip files directly inside them. Check the parent to include those files. Bulk actions leave linked libraries unchanged."));
             updateEditor();
         });
         request->send();
@@ -1472,7 +1532,10 @@ private:
             const QSignalBlocker blocker(tree_);
             item->setData(0, LoadedRole, true);
             QSet<QString> seen;
+            int directFiles = 0;
             for (const auto& entry : entries) {
+                if (entry.isFile())
+                    ++directFiles;
                 const QString& name = entry.name;
                 if (!entry.isDir() || name.isEmpty() || name == "." || name == ".." ||
                     name.contains('/') || name.contains('\\') || name.contains(QChar::Null) || seen.contains(name))
@@ -1480,6 +1543,7 @@ private:
                 seen.insert(name);
                 childFolder(item, name, (path == "/" ? path : path + '/') + name);
             }
+            item->setData(0, DirectFilesRole, directFiles);
             item->sortChildren(0, Qt::AscendingOrder);
             item->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
             render(libraries_[id]);
@@ -1535,7 +1599,9 @@ private:
             inherited |= desired != path && covers(desired, path);
         }
         const auto check = checked ? Qt::Checked : partial ? Qt::PartiallyChecked : Qt::Unchecked;
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        auto flags = item->flags();
+        flags.setFlag(Qt::ItemIsUserCheckable, !library.blocked && (!setup_ || library.actual.isEmpty()));
+        item->setFlags(flags);
         item->setData(0, DisplayCheckRole, int(check));
         item->setCheckState(0, check);
         QString status;
@@ -1570,6 +1636,25 @@ private:
         }
         if (destination.isEmpty() && checked && !library.destination.isEmpty())
             destination = QDir(library.destination).filePath(path.mid(1));
+        if (path == "/" && status.isEmpty() && library.actual.isEmpty()) {
+            if (library.repo.encrypted)
+                status = library.password.isEmpty() ? tr("Locked") : tr("Unlocked");
+            else if (!library.defaultEligible)
+                status = tr("Review location");
+            else if (library.repo.isVirtual())
+                status = tr("Whole library only");
+        }
+        const int direct = item->data(0, DirectFilesRole).toInt();
+        QString tip = status;
+        if (direct > 0) {
+            const QString detail = checked ? tr("%n direct file(s) included", nullptr, direct)
+                                           : tr("%n direct file(s) skipped", nullptr, direct);
+            if (check == Qt::PartiallyChecked && !hasJob)
+                status = detail;
+            tip = detail + tr(". Select this folder to include all its contents.");
+        }
+        item->setToolTip(NameColumn, item->text(NameColumn) + '\n' + tip);
+        item->setToolTip(StatusColumn, tip);
         item->setIcon(StatusColumn, statusIcon);
         item->setText(StatusColumn, status);
         item->setText(DestinationColumn, QDir::toNativeSeparators(destination));
@@ -1581,7 +1666,7 @@ private:
     void select(QTreeWidgetItem* item)
     {
         auto* library = libraryFor(item);
-        if (!library || library->blocked || applying_)
+        if (!library || library->blocked || applying_ || (setup_ && !library->actual.isEmpty()))
             return;
         const QString path = item->data(0, PathRole).toString();
         const bool checked = item->checkState(0) == Qt::Checked;
@@ -1602,55 +1687,10 @@ private:
                 break;
             }
         }
-        for (auto it = library->desired.begin(); it != library->desired.end();) {
-            if (covers(path, *it) || (!ancestor.isEmpty() && *it == ancestor)) {
-                it = library->desired.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        if (checked) {
-            library->desired.insert(path);
-
-            // Consolidate fully selected siblings into their parent scope.
-            for (auto* parent = item->parent(); parent; parent = parent->parent()) {
-                if (!parent->data(NameColumn, LoadedRole).toBool() ||
-                    parent->data(NameColumn, LoadingRole).toBool() ||
-                    parent->childCount() == 0)
-                    break;
-
-                bool allSelected = true;
-                for (int i = 0; i < parent->childCount(); ++i) {
-                    const QString childPath =
-                        parent->child(i)->data(NameColumn, PathRole).toString();
-
-                    if (childPath.isEmpty() ||
-                        !library->desired.contains(childPath)) {
-                        allSelected = false;
-                        break;
-                    }
-                }
-
-                if (!allSelected)
-                    break;
-
-                const QString parentPath =
-                    parent->data(NameColumn, PathRole).toString();
-
-                if (parentPath.isEmpty())
-                    break;
-
-                for (auto it = library->desired.begin();
-                     it != library->desired.end();) {
-                    if (covers(parentPath, *it))
-                        it = library->desired.erase(it);
-                    else
-                        ++it;
-                }
-
-                library->desired.insert(parentPath);
-            }
-        } else if (!ancestor.isEmpty()) {
+        // Explicitly choosing all siblings must not subscribe the user to
+        // files in the parent or to future siblings without their consent.
+        SyncSelection::setScope(library->desired, path, checked, ancestor);
+        if (!ancestor.isEmpty()) {
             for (auto* branch = item; branch->parent(); branch = branch->parent()) {
                 auto* parent = branch->parent();
                 for (int i = 0; i < parent->childCount(); ++i)
@@ -1679,14 +1719,109 @@ private:
         password_->clear();
         passwordRow_->setVisible(available && library->repo.encrypted && library->password.isEmpty());
         passwordRow_->setEnabled(!applying_ && !unlocking_);
+        updateFreeSpace();
+    }
+
+    void filterLibraries()
+    {
+        const QString term = search_->text().trimmed();
+        for (const auto& library : std::as_const(libraries_))
+            if (library.root)
+                library.root->setHidden(!library.repo.name.contains(term, Qt::CaseInsensitive));
+        const auto* current = libraryFor(tree_->currentItem());
+        if (!current || current->root->isHidden()) {
+            QTreeWidgetItem* first = nullptr;
+            for (int i = 0; i < tree_->topLevelItemCount() && !first; ++i)
+                if (!tree_->topLevelItem(i)->isHidden())
+                    first = tree_->topLevelItem(i);
+            tree_->setCurrentItem(first);
+        }
+        updateButtons();
+    }
+
+    void selectVisible(bool checked)
+    {
+        if (applying_ || unlocking_)
+            return;
+        for (auto& library : libraries_) {
+            if (library.blocked || library.root->isHidden() || !library.actual.isEmpty() ||
+                (checked && !library.defaultEligible))
+                continue;
+            library.desired.clear();
+            if (checked)
+                library.desired.insert(QStringLiteral("/"));
+            render(library);
+        }
+        updateButtons();
+    }
+
+    void updateFreeSpace()
+    {
+        const auto* library = libraryFor(tree_->currentItem());
+        if (library && !library->blocked && freeSpacePath_ == library->destination &&
+            freeSpaceAge_.isValid() && freeSpaceAge_.elapsed() < 30000) {
+            updateButtons();
+            return;
+        }
+        freeSpace_.clear();
+        freeSpacePath_.clear();
+        if (library && !library->blocked && QDir::isAbsolutePath(library->destination)) {
+            const auto& path = library->destination;
+#ifdef Q_OS_WIN
+            if (utils::win::isNetworkDevice(path)) {
+                updateButtons();
+                return;
+            }
+#endif
+            freeSpacePath_ = path;
+            freeSpaceAge_.start();
+            const QFileInfo target(path);
+            const QStorageInfo volume(target.isDir() ? path : target.absolutePath());
+            if (volume.isValid() && volume.isReady() && volume.bytesAvailable() >= 0)
+                freeSpace_ = tr("%1 free on %2").arg(readableFileSize(volume.bytesAvailable()),
+                                                    QDir::toNativeSeparators(volume.rootPath()));
+        }
         updateButtons();
     }
 
     void updateButtons()
     {
-        bool changed = false;
-        for (const auto& library : libraries_)
-            changed |= library.desired != pathsOf(library.actual);
+        bool changed = false, canSelect = false, canClear = false;
+        int selected = 0, hiddenChanges = 0;
+        SyncSelection::Estimate total;
+        for (const auto& library : std::as_const(libraries_)) {
+            if (!library.root)
+                continue;
+            const auto previous = pathsOf(library.actual);
+            const bool modified = previous != library.desired;
+            changed |= modified;
+            if (library.root->isHidden()) {
+                if (modified)
+                    ++hiddenChanges;
+            } else if (!library.blocked && library.actual.isEmpty()) {
+                canSelect |= library.defaultEligible && !library.desired.contains(QStringLiteral("/"));
+                canClear |= !library.desired.isEmpty();
+            }
+            if (!library.desired.isEmpty() && !library.blocked)
+                ++selected;
+            if (modified && !(library.desired - previous).isEmpty())
+                total.add(previous.isEmpty() && library.desired.contains(QStringLiteral("/"))
+                          ? library.repo.size : -1);
+        }
+        QStringList parts;
+        parts << tr("%1 of %2 libraries selected").arg(selected).arg(libraries_.size());
+        if (total.known)
+            parts << tr("Est. download %1").arg(readableFileSize(total.bytes));
+        if (total.unknown)
+            parts << tr("%n size(s) unknown", nullptr, total.unknown);
+        if (!freeSpace_.isEmpty())
+            parts << freeSpace_;
+        if (hiddenChanges > 0)
+            parts << tr("%n hidden change(s)", nullptr, hiddenChanges);
+        estimate_->setText(parts.join(QStringLiteral("   ·   ")));
+        selectAll_->setEnabled(canSelect && !applying_ && !unlocking_);
+        deselectAll_->setEnabled(canClear && !applying_ && !unlocking_);
+        search_->setEnabled(!applying_);
         save_->setEnabled(changed && !applying_ && !unlocking_);
         buttons_->button(QDialogButtonBox::Cancel)->setEnabled(!applying_);
     }
@@ -1833,12 +1968,34 @@ applyFailed(tr("Conversion blocked:\n%1").arg(reasons.join("\n")));
             applyFailed(tr("Save one library scope conversion at a time. No jobs were changed."));
             return;
         }
-        if (!merging.isEmpty() || !disconnecting.isEmpty()) {
+        {
             const bool conversion =
                 plans_.size() == 1 && plans_.front().conversion;
 
             QStringList summary;
             QStringList details;
+
+            summary << estimate_->text();
+            if (setup_)
+                summary << tr("Main synchronization folder: %1").arg(QDir::toNativeSeparators(parentFolder_));
+            QStringList additions;
+            bool partial = false;
+            for (const auto& plan : std::as_const(plans_)) {
+                const auto& library = libraries_.constFind(plan.id).value();
+                for (const auto& path : plan.additions) {
+                    partial |= path != "/";
+                    const QString target = path == "/" ? library.destination
+                        : QDir(library.destination).filePath(path.mid(1));
+                    additions << library.repo.name + (path == "/" ? QString() : path)
+                                 + QStringLiteral("  →  ") + QDir::toNativeSeparators(target);
+                }
+            }
+            if (!additions.isEmpty()) {
+                summary << tr("%n new sync job(s). Review destinations in Details.", nullptr, int(additions.size()));
+                details << tr("New sync jobs:") << additions.join('\n');
+                if (partial)
+                    summary << tr("Files directly inside partly checked parents, including the library root, will be skipped. Future siblings will also be skipped.");
+            }
 
             if (conversion) {
                 const auto& plan = plans_.front();
@@ -1859,7 +2016,7 @@ applyFailed(tr("Conversion blocked:\n%1").arg(reasons.join("\n")));
             }
 
             if (!disconnecting.isEmpty()) {
-                summary << tr("Disconnect %n existing sync job(s). Local and server files will be kept.", nullptr, int(disconnecting.size()));
+                summary << tr("Disconnect %n existing sync job(s). Local and server files will be kept. Changes outside the new selection will no longer sync.", nullptr, int(disconnecting.size()));
 
                 details << tr("Existing jobs to disconnect:")
                         << disconnecting.join('\n');
@@ -1870,7 +2027,8 @@ applyFailed(tr("Conversion blocked:\n%1").arg(reasons.join("\n")));
                     << tr("Existing local files will be merged with server files. Local changes may be uploaded and conflicting versions may create conflict copies.")
                     << tr("Review the destinations before continuing.")
                     << QString()
-                    << merging.join('\n');
+                    << tr("%n local folder(s) will be merged. Check Details before continuing.", nullptr, int(merging.size()));
+                details << tr("Merge these folders:") << merging.join('\n');
             }
 
             QMessageBox confirm(
@@ -1886,7 +2044,7 @@ applyFailed(tr("Conversion blocked:\n%1").arg(reasons.join("\n")));
             if (!details.isEmpty())
                 confirm.setDetailedText(details.join('\n'));
 
-            confirm.button(QMessageBox::Yes)->setText(tr("Apply changes"));
+            confirm.button(QMessageBox::Yes)->setText(setup_ ? tr("Start sync") : tr("Apply changes"));
             confirm.setDefaultButton(QMessageBox::Cancel);
             confirm.setEscapeButton(QMessageBox::Cancel);
 
@@ -1903,6 +2061,15 @@ applyFailed(tr("Conversion blocked:\n%1").arg(reasons.join("\n")));
                 return;
             }
         }
+#ifdef Q_OS_WIN
+        if (setup_ && seafApplet->accountManager()->accounts().size() == 1) {
+            QString error;
+            if (!CloudFolder::saveInitialParent(parentFolder_, &error)) {
+                applyFailed(error);
+                return;
+            }
+        }
+#endif
         applying_ = true;
         tree_->setEnabled(false);
         updateEditor();
@@ -2057,16 +2224,20 @@ applyFailed(tr("Conversion blocked:\n%1").arg(reasons.join("\n")));
 
     const Account account_;
     const QString preferred_;
+    const QString parentFolder_;
+    const bool setup_;
+    QString freeSpace_, freeSpacePath_;
+    QElapsedTimer freeSpaceAge_;
     const QIcon folderIcon_, syncIcon_;
     QMap<QString, Library> libraries_;
     QSet<QString> internalIds_;
     QList<Plan> plans_;
     QTreeWidget* tree_;
-    QLineEdit *destination_, *password_;
+    QLineEdit *destination_, *password_, *search_;
     QWidget* passwordRow_;
-    QPushButton *browse_, *unlock_, *save_;
+    QPushButton *browse_, *unlock_, *save_, *selectAll_, *deselectAll_;
     QDialogButtonBox* buttons_;
-    QLabel *destinationLabel_, *message_;
+    QLabel *destinationLabel_, *message_, *estimate_;
     int cursor_ = 0;
     bool applying_ = false;
     bool unlocking_ = false;
@@ -2104,6 +2275,28 @@ void showSyncManager(const Account& account, QWidget* parent, const ServerRepo* 
 {
     if (!AccountScope::matches(account, seafApplet->accountManager()->currentAccount()))
         return;
-    SyncManager dialog(account, parent, preferred, firstLogin);
+    QString folder = CloudFolder::defaultSyncParent();
+#ifdef Q_OS_WIN
+    if (firstLogin) {
+        // Configurator initializes private storage before login. This step
+        // only stages a destination for the upcoming, user-approved jobs.
+        if (account.hasDisableSyncWithAnyFolder())
+            folder = seafApplet->configurator()->worktreeDir();
+        else
+            folder = QFileDialog::getExistingDirectory(parent,
+                QObject::tr("Choose the main synchronization folder for new libraries"), folder);
+        if (folder.isEmpty())
+            return;
+        QString error;
+        if (!CloudFolder::validateRoot(folder, &error)) {
+            QMessageBox::warning(parent, QObject::tr("Synchronization folder"), error);
+            return;
+        }
+        folder = SyncPaths::resolved(folder);
+        if (!AccountScope::matches(account, seafApplet->accountManager()->currentAccount()))
+            return;
+    }
+#endif
+    SyncManager dialog(account, parent, preferred, firstLogin, folder);
     dialog.exec();
 }

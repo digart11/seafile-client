@@ -43,7 +43,8 @@ public:
                                                QMessageBox::StandardButton default_btn);
     bool yesOrCancelBox(const QString& msg, QWidget *parent, bool default_ok);
 
-    bool deletingConfirmationBox(const QString& text, const QString& info);
+    enum class DeletionDecision { Later, Propagate, Resync };
+    DeletionDecision deletingConfirmationBox(const QString& text, const QString& info);
 
     QString getText(QWidget *parent,
                     const QString &title,
@@ -70,6 +71,8 @@ public:
     AccountManager *accountManager() { return account_mgr_; }
 
     SeafileRpcClient *rpcClient() { return rpc_client_; }
+
+    MessagePoller *messagePoller() { return message_poller_; }
 
     DaemonManager *daemonManager() { return daemon_mgr_; }
 

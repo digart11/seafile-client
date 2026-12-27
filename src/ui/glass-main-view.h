@@ -5,8 +5,14 @@
 #include <QMap>
 #include <QPersistentModelIndex>
 #include <QPointer>
+#include <QElapsedTimer>
 
+class QAction;
+class DashboardStorageBar;
 class QLabel;
+class QMenu;
+class QVBoxLayout;
+class GraphiteRing;
 class QPushButton;
 class QToolButton;
 class QComboBox;
@@ -43,16 +49,25 @@ protected:
 private:
     void updateAccount();
     void updateConnection();
+    void setLibraryPath(const QString &path, bool active);
+    void setNotice(const QString &text);
     void updateStorage();
     // SEAFILE_MANUAL_CAPACITY_V1
     bool eventFilter(QObject *watched, QEvent *event) override;
     void editManualStorageCapacity();
+    void populateStorageMenu(QMenu *menu);
+    void showStorageMenu();
+    void openSettingsPage(const QString &page);
+    void setAvatar(const QIcon &image);
+    void initPreview(QVBoxLayout *middle);
+    void populatePreviewTray(QMenu *menu);
     void resetLibraries();
     void queueLibraryUpdate();
     void updateLibraries();
     void updateRates();
     void updatePauseButton();
     void showSettingsMenu();
+    void editAppearance();
     const RepoItem* selectedLibrary() const;
     QString configuredLocalFolder() const;
 
@@ -69,23 +84,36 @@ private:
     QLabel *library_details_;
     QLabel *library_path_;
     QLabel *last_sync_;
+    GraphiteRing *ring_;
+    QProgressBar *progress_;
+    QString library_state_, library_tone_;
+    int block_progress_ = -1;
+    QElapsedTimer library_check_;
+    bool refresh_failed_ = false;
+    qint64 last_synchronized_ = 0;
+    qint64 displayed_minute_ = -1;
+    QToolButton *storage_picker_ = nullptr;
+    void updateHero();
+    QByteArray local_avatar_;
+    QString avatar_scope_;
     QLabel *upload_;
     QLabel *download_;
     QLabel *library_size_;
+    QWidget *library_info_;
+    QLabel *storage_mode_;
     QLabel *storage_details_;
+    QLabel *storage_total_;
+    QLabel *storage_free_;
     QLabel *storage_percentage_;
-    QProgressBar *storage_bar_;
+    DashboardStorageBar *storage_bar_;
     QLabel *notice_;
-    QLabel *material_label_;
     QPushButton *pause_;
-    QPushButton *refresh_;
+    QAction *refresh_;
     QPushButton *manage_;
     QPushButton *library_actions_;
     QPushButton *errors_;
     ServerActivityView *activity_;
     DashboardScrollArea *body_scroll_ = nullptr;
-    int preferred_height_ = 0;
-    bool fit_after_toggle_ = false;
     QPushButton *open_;
     QPushButton *sync_;
     QComboBox *libraries_;
@@ -94,8 +122,6 @@ private:
     bool libraries_ready_ = false;
     bool cached_libraries_ = false;
     bool daemon_available_ = true;
-    bool effects_ = true;
-    double tint_ = .64;
     QString material_mode_ = QStringLiteral("Opaque fallback");
 };
 

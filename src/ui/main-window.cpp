@@ -68,7 +68,7 @@ bool isOutsideScreens(const QRect &rect) {
 
 MainWindow::MainWindow()
 {
-    setWindowIcon(QIcon(":/images/seafile.png"));
+    setWindowIcon(QIcon(":/images/orange-cloud.ico"));
     setWindowTitle(getBrand());
 
     // Qt::Tool hides the taskbar entry on windows
@@ -87,6 +87,7 @@ MainWindow::MainWindow()
             Qt::WindowCloseButtonHint | Qt::WindowMaximizeButtonHint;
     }
 
+    if(use_glass)flags|=Qt::MSWindowsFixedSizeDialogHint;
     setWindowFlags(flags);
 
     cloud_view_ = new CloudView;
@@ -114,8 +115,14 @@ MainWindow::MainWindow()
         wrapper->hide();
         glass_view_ = new GlassMainView(cloud_view_, this);
         setCentralWidget(glass_view_);
-        setMinimumSize(glass_view_->minimumSize());
-        resize(glass_view_->sizeHint().expandedTo(QSize(510, 475)));
+        setFixedSize(glass_view_->sizeHint().boundedTo(screen()->availableGeometry().size()));
+        auto watchScreen=[this](QScreen *display){
+            connect(display,&QScreen::availableGeometryChanged,this,[this,display]{
+                if(screen()==display)fitDashboard();
+            });
+        };
+        for(auto *display:QGuiApplication::screens())watchScreen(display);
+        connect(qApp,&QGuiApplication::screenAdded,this,watchScreen);
         qApp->installEventFilter(this);
     } else {
         setCentralWidget(wrapper);
@@ -160,10 +167,8 @@ bool MainWindow::event(QEvent *ev)
     if (ev->type() == QEvent::WindowDeactivate && tray_popup_)
         QTimer::singleShot(0, this, [this] { dismissTrayDashboard(); });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    if (ev->type() == QEvent::DevicePixelRatioChange && tray_popup_)
-        QTimer::singleShot(0, this, [this] {
-            if (tray_popup_) placeTrayDashboard(seafApplet->trayIcon()->geometry());
-        });
+    if (glass_view_ && (ev->type()==QEvent::DevicePixelRatioChange || ev->type()==QEvent::ScreenChangeInternal))
+        QTimer::singleShot(0,this,&MainWindow::fitDashboard);
 #endif
 
     return ret;
@@ -200,6 +205,15 @@ void MainWindow::toggleTrayDashboard(const QRect& trayGeometry)
     tray_popup_ = true;
 }
 
+void MainWindow::fitDashboard()
+{
+    if(!glass_view_ || !screen())return;
+    if(tray_popup_ && isVisible()){placeTrayDashboard(seafApplet->trayIcon()->geometry());return;}
+    const auto work=screen()->availableGeometry();
+    setFixedSize(glass_view_->sizeHint().boundedTo(work.size()));
+    move(qBound(work.left(),x(),work.right()-width()+1),qBound(work.top(),y(),work.bottom()-height()+1));
+}
+
 void MainWindow::placeTrayDashboard(const QRect& trayGeometry)
 {
     // QSystemTrayIcon geometry and QScreen rectangles use Qt logical pixels.
@@ -209,7 +223,7 @@ void MainWindow::placeTrayDashboard(const QRect& trayGeometry)
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (screen) {
         const QRect work = screen->availableGeometry();
-        resize(size().boundedTo(work.size()));
+        setFixedSize(glass_view_->sizeHint().boundedTo(work.size()));
         const QPoint center = anchor.center();
         const int distance[]{qAbs(center.x()-work.left()), qAbs(center.x()-work.right()),
                              qAbs(center.y()-work.top()), qAbs(center.y()-work.bottom())};
@@ -242,7 +256,10 @@ void MainWindow::changeEvent(QEvent *event)
 {
     if (glass_view_) {
         QMainWindow::changeEvent(event);
-        if (event->type() == QEvent::WindowStateChange) glass_view_->syncCaptionButtons();
+        if(event->type()==QEvent::WindowStateChange) {
+            if(isMaximized() || isFullScreen())setWindowState(windowState() & ~(Qt::WindowMaximized|Qt::WindowFullScreen));
+            glass_view_->syncCaptionButtons();
+        }
         return;
     }
     if (!shouldUseFramelessWindow()) {
@@ -272,6 +289,12 @@ bool MainWindow::nativeEvent(const QByteArray& type, void *message, long *result
 {
 #if defined(Q_OS_WIN32)
     const MSG *msg = static_cast<MSG*>(message);
+    if(glass_view_ && ((msg->message==WM_SYSCOMMAND &&
+          ((msg->wParam & 0xfff0)==SC_SIZE || (msg->wParam & 0xfff0)==SC_MAXIMIZE)) ||
+          (msg->message==WM_NCLBUTTONDBLCLK && msg->wParam==HTCAPTION))) {
+        *result=0;
+        return true;
+    }
     if (glass_view_ && (msg->message == WM_DWMCOMPOSITIONCHANGED || msg->message == WM_SETTINGCHANGE))
         glass_view_->nativeSettingsChanged();
 #endif
@@ -353,7 +376,7 @@ void MainWindow::writeSettings()
 {
     QSettings settings;
 
-    settings.beginGroup(glass_view_ ? "GlassMainWindowPhase1" : "MainWindow");
+    settings.beginGroup(glass_view_ ? "GraphiteMainWindow" : "MainWindow");
     settings.setValue("size", size());
     settings.setValue("pos", pos());
     settings.endGroup();
@@ -383,10 +406,10 @@ void MainWindow::readSettings()
     // The glass dashboard follows its layout/font metrics; the original window
     // retains its existing default from qt.css.
     const QSize default_size = glass_view_
-        ? glass_view_->sizeHint().expandedTo(QSize(510, 475)) : QSize(325, 585);
+        ? glass_view_->sizeHint().expandedTo(QSize(460, 562)) : QSize(325, 585);
     QSize size;
     QSettings settings;
-    settings.beginGroup(glass_view_ ? "GlassMainWindowPhase1" : "MainWindow");
+    settings.beginGroup(glass_view_ ? "GraphiteMainWindow" : "MainWindow");
 
     static bool first_show = true;
 
@@ -395,7 +418,7 @@ void MainWindow::readSettings()
         pos = getDefaultPosition(default_size);
     } else {
         size = settings.value("size").toSize();
-        if (!size.isValid()) {
+        if (!size.isValid() || (glass_view_ && size.width() < 460)) {
             size = default_size;
         } else {
             size = getReasonableWindowSize(size, glass_view_
@@ -410,28 +433,16 @@ void MainWindow::readSettings()
         }
     }
 
-    // Preserve deliberate saved dimensions; the dashboard body scrolls when
-    // its visible content needs more space than the available window height.
-    // Migrate previous dashboard defaults; deliberate manual sizes still persist.
-    if (first_show && glass_view_ && size.width() == 680) size.setWidth(default_size.width());
-
-    // SEAFILE_FINAL_HEIGHT_V1: one-time migration of previously saved glass height.
-    // Avoid repeated shrinking on each launch; leave original window settings alone.
-    if (first_show && glass_view_ && !settings.value("heightTrimV1", false).toBool()) {
-        size.setHeight(qMax(450, size.height() - 30));
-        settings.setValue("heightTrimV1", true);
-    }
-
-    // SEAFILE_HEIGHT_RESTORE_25_V2: restore 25px once for profiles
-    // previously reduced by 30px. Final net reduction: 5px.
-    if (first_show && glass_view_ && settings.value("heightTrimV1", false).toBool() &&
-        !settings.value("heightRestore25V2", false).toBool()) {
-        size.setHeight(size.height() + 25);
-        settings.setValue("heightRestore25V2", true);
-    }
-
     first_show = false;
 
+    if(glass_view_) {
+        QScreen *display=QGuiApplication::screenAt(pos);
+        if(!display)display=screen();
+        const QRect work=display->availableGeometry();
+        size=glass_view_->sizeHint().boundedTo(work.size());
+        setFixedSize(size);
+        pos.setX(qBound(work.left(),pos.x(),work.right()-size.width()+1));
+        pos.setY(qBound(work.top(),pos.y(),work.bottom()-size.height()+1));
+    } else resize(size);
     move(pos);
-    resize(size);
 }

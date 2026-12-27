@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QRunnable>
 #include <QMap>
+#include <QDeadlineTimer>
 
 #include "utils/singleton.h"
 #include "rpc/local-repo.h"
@@ -95,7 +96,10 @@ private:
     void updateLibraryIcons(const QMap<QString, QString>& worktrees);
 
     QMap<QString, QString> observed_worktrees_;
+    void applyLibraryIconWithRetry(const QString& root);
     QMap<QString, bool> library_icon_targets_;
+    QMap<QString, QPair<int, QDeadlineTimer>> library_icon_retries_;
+    bool icon_mappings_dirty_ = false;
 #endif
     Q_DISABLE_COPY(RepoService)
     ~RepoService();

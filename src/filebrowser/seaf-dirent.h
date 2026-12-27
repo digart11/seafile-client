@@ -17,6 +17,8 @@ public:
     
     Type type;
     bool readonly;
+    // The server may omit a file size. Preserve the distinction from an empty file.
+    bool size_reported = false;
     QString id;
     QString name;
     quint64 size;

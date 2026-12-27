@@ -50,6 +50,7 @@ private:
 
     QPoint getDefaultPosition(const QSize& size);
     void dismissTrayDashboard();
+    void fitDashboard();
     void placeTrayDashboard(const QRect& trayGeometry);
 
     QAction *refresh_qss_action_;

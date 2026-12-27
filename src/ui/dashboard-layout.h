@@ -1,6 +1,7 @@
 #ifndef SEAFILE_DASHBOARD_LAYOUT_H
 #define SEAFILE_DASHBOARD_LAYOUT_H
 #include <QtWidgets>
+#include "dashboard-typography.h"
 
 // Presentation widgets shared by the native dashboard and isolated layout tests.
 class DashboardScrollArea : public QScrollArea {
@@ -27,7 +28,7 @@ public:
         QLayout *body = widget()->layout();
         return body->hasHeightForWidth() ? body->totalHeightForWidth(qMax(1, width)) : body->totalSizeHint().height();
     }
-    QSize sizeHint() const override { return QSize(486, preferredHeight(viewport()->width())); }
+    QSize sizeHint() const override { return QSize(458, preferredHeight(viewport()->width())); }
     QSize minimumSizeHint() const override { return QSize(0, 0); }
 protected:
     void resizeEvent(QResizeEvent *event) override { QScrollArea::resizeEvent(event); constrainContent(); }
@@ -55,27 +56,36 @@ public:
     QVBoxLayout *bodyLayout;
     explicit RecentFilesSection(QWidget *parent = nullptr) : QWidget(parent) {
         auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(8);
+        layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(2);
         auto *heading = new QHBoxLayout;
-        auto *title = new QLabel(tr("Recent Files"));
-        title->setStyleSheet("color:#dce5f2;font-size:16px;font-weight:600;background:transparent");
+        auto *title = new QLabel(tr("Recent activity"));
+        title->setStyleSheet("color:#eeeef1;font-size:13px;font-weight:500;background:transparent");
         scope = new QLabel(tr("Server activity"));
-        scope->setMinimumWidth(0); scope->setMaximumWidth(150);
+        scope->setFont(dashboardSecondaryFont(scope->font()));
+        scope->setMinimumWidth(0);
         scope->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        scope->setStyleSheet("color:#afbed2;font-size:11px;background:transparent");
-        heading->addWidget(title); heading->addWidget(scope, 1);
-        viewAll = new QPushButton(tr("View all")); viewAll->setMaximumHeight(24);
-        heading->addWidget(viewAll);
+        scope->setStyleSheet("color:#b9bdc9;font-size:11px;background:transparent");
+        heading->setSpacing(3);
+        heading->addWidget(title);
+        viewAll = new QPushButton(tr("View all")); viewAll->setMinimumHeight(23);
+        viewAll->setObjectName("viewAllActivity");
+        viewAll->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
+        viewAll->setStyleSheet("QPushButton{color:#89e2cc;background:transparent;font-size:11px;border:1px solid transparent;padding:1px 2px;border-radius:5px}"
+                               "QPushButton:hover{background:rgba(255,255,255,18)}"
+                               "QPushButton:focus{border-color:#89e2cc}"
+                               "QPushButton:disabled{color:#9196a0}");
         toggle = new QToolButton;
         toggle->setCheckable(true); toggle->setChecked(true);
-        toggle->setArrowType(Qt::DownArrow); toggle->setFixedSize(24, 24);
+        toggle->setArrowType(Qt::DownArrow); toggle->setFixedSize(22, 23);
+        toggle->setObjectName("recentToggle");
         toggle->setFocusPolicy(Qt::StrongFocus);
-        toggle->setToolTip(tr("Collapse Recent Files")); toggle->setAccessibleName(toggle->toolTip());
+        toggle->setToolTip(tr("Collapse recent activity")); toggle->setAccessibleName(toggle->toolTip());
         toggle->setStyleSheet("QToolButton{color:#c7d0de;background:transparent;border:1px solid transparent;border-radius:6px}"
                              "QToolButton:hover{background:rgba(162,184,210,48);border-color:#8e9bad}"
                              "QToolButton:pressed{background:rgba(99,122,151,65)}"
-                             "QToolButton:focus{border-color:#ff9b32}");
-        heading->addWidget(toggle); layout->addLayout(heading);
+                             "QToolButton:focus{border-color:#89e2cc}");
+        heading->addWidget(toggle); heading->addWidget(scope, 1); heading->addWidget(viewAll);
+        layout->addLayout(heading);
         body = new QWidget;
         bodyLayout = new QVBoxLayout(body);
         bodyLayout->setContentsMargins(0, 0, 0, 0); bodyLayout->setSpacing(8);
@@ -83,7 +93,7 @@ public:
         connect(toggle, &QToolButton::toggled, this, [this](bool expanded) {
             body->setVisible(expanded);
             toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-            toggle->setToolTip(expanded ? tr("Collapse Recent Files") : tr("Expand Recent Files"));
+            toggle->setToolTip(expanded ? tr("Collapse recent activity") : tr("Expand recent activity"));
             toggle->setAccessibleName(toggle->toolTip());
             updateGeometry();
         });

@@ -31,6 +31,7 @@
 #include "filebrowser/progress-dialog.h"
 
 #include "tray-icon.h"
+#include "graphite-issues-live.h"
 #if defined(Q_OS_MACOS)
 #include "traynotificationmanager.h"
 // QT's platform apis
@@ -161,6 +162,22 @@ void SeafileTrayIcon::start()
             daemon_available_ = true;
             refreshTrayIcon();
         });
+#ifdef Q_OS_WIN
+        // Reuse observations already made by the library model, without another timer.
+        auto *rpc=seafApplet->rpcClient();
+        connect(rpc,&SeafileRpcClient::localRepoObserved,this,[this](const QString &id,const LocalRepo &repo){
+            if(!repo.isValid() || repo.sync_state==LocalRepo::SYNC_STATE_DONE) failed_repos_.remove(id);
+            if(repo.isValid() && (GraphiteIssues::failed(repo) || GraphiteIssues::taskReport(repo.sync_error_code)))
+                failed_repos_.insert(id);
+        });
+        connect(rpc,&SeafileRpcClient::localRepoDisconnected,this,[this](const QString &id){failed_repos_.remove(id);});
+        connect(rpc,&SeafileRpcClient::cloneTasksObserved,this,[this](const std::vector<CloneTask> &tasks){
+            clone_failed_=clone_pending_=false;
+            for(const auto &task:tasks) if(task.isDisplayable()) {
+                if(task.state=="error") clone_failed_=true; else clone_pending_=true;
+            }
+        });
+#endif
         daemon_state_hooks_installed_ = true;
     }
     show();
@@ -184,6 +201,7 @@ void SeafileTrayIcon::createActions()
     connect(show_main_window_action_, SIGNAL(triggered()), this, SLOT(showMainWindow()));
 
     settings_action_ = new QAction(tr("Settings"), this);
+    settings_action_->setObjectName("traySettings");
     connect(settings_action_, SIGNAL(triggered()), this, SLOT(showSettingsWindow()));
 
     open_seafile_folder_action_ = new QAction(tr("Open %1 &folder").arg(getBrand()), this);
@@ -202,7 +220,7 @@ void SeafileTrayIcon::createActions()
     upload_log_directory_action_->setStatusTip(tr("upload %1 log files").arg(getBrand()));
     connect(upload_log_directory_action_, SIGNAL(triggered()), this, SLOT(uploadLogDirectory()));
 
-    show_sync_errors_action_ = new QAction(tr("Show file sync errors"), this);
+    show_sync_errors_action_ = new QAction(tr("Device error history…"), this);
     show_sync_errors_action_->setStatusTip(tr("Show file sync errors"));
     connect(show_sync_errors_action_, SIGNAL(triggered()), this, SLOT(showSyncErrorsDialog()));
 
@@ -232,6 +250,7 @@ void SeafileTrayIcon::createContextMenu()
  #endif
     context_menu_->addSeparator();
     //context_menu_->addAction(upload_log_directory_action_);
+    connect(context_menu_->addAction(tr("Sync issues…")),&QAction::triggered,this,&SeafileTrayIcon::showIssues);
     context_menu_->addAction(show_sync_errors_action_);
     // context_menu_->addMenu(help_menu_);
     context_menu_->addSeparator();
@@ -311,6 +330,9 @@ void SeafileTrayIcon::rotate(bool start)
 #endif
 
     if (start) {
+#ifdef Q_OS_WIN
+        if (!pending_known_ || !pending_repos_.isEmpty()) return;
+#endif
         rotate_counter_ = 0;
         if (!rotate_timer_->isActive()) {
             nth_trayicon_ = 0;
@@ -435,31 +457,36 @@ QIcon SeafileTrayIcon::stateToIcon(TrayState state)
 {
     state_ = state;
 #if defined(Q_OS_WIN32)
-    QString icon_name;
-    switch (state) {
-    case STATE_DAEMON_UP:
-        icon_name = ":/images/win/daemon_up.ico";
-        break;
-    case STATE_DAEMON_DOWN:
-        icon_name = ":/images/win/daemon_down.ico";
-        break;
-    case STATE_DAEMON_AUTOSYNC_DISABLED:
-        icon_name = ":/images/win/seafile_auto_sync_disabled.ico";
-        break;
-    case STATE_TRANSFER_1:
-        icon_name = ":/images/win/seafile_transfer_1.ico";
-        break;
-    case STATE_TRANSFER_2:
-        icon_name = ":/images/win/seafile_transfer_2.ico";
-        break;
-    case STATE_SERVERS_NOT_CONNECTED:
-        icon_name = ":/images/win/seafile_warning.ico";
-        break;
-    case STATE_HAVE_UNREAD_MESSAGE:
-        icon_name = ":/images/win/notification.ico";
-        break;
+    const QString key=QStringLiteral("graphite/%1").arg(int(state));
+    if(icon_cache_.contains(key))return icon_cache_.value(key);
+    const QIcon brand(":/images/orange-cloud.ico");
+    QIcon icon;
+    for(int side:{16,20,24,32,40,48,64}){
+        QPixmap pm(side,side);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+        p.scale(side/32.,side/32.);
+        const QPixmap cloud=brand.pixmap(QSize(side,side),1.0);
+        p.drawPixmap(QRect(0,0,32,32),cloud.isNull()?QPixmap(":/images/seafile-32.png"):cloud);
+        if(state!=STATE_DAEMON_UP){
+            const bool busy=state==STATE_TRANSFER_1||state==STATE_TRANSFER_2;
+            const bool pause=state==STATE_DAEMON_AUTOSYNC_DISABLED;
+            const bool offline=state==STATE_SERVERS_NOT_CONNECTED||state==STATE_DAEMON_DOWN;
+            p.setPen(QPen(QColor("#202228"),1.5));
+            p.setBrush(QColor(busy?"#89e2cc":pause?"#ffe2a3":offline?"#b8bfcd":"#ff8580"));
+            p.drawEllipse(QPointF(24,24),7,7);
+            p.setPen(QPen(QColor("#16232a"),2.4,Qt::SolidLine,Qt::RoundCap));
+            if(busy)p.drawArc(QRectF(20,20,8,8),state==STATE_TRANSFER_1?0:180*16,245*16);
+            else if(pause){p.drawLine(22,21,22,27);p.drawLine(26,21,26,27);}
+            else if(offline)p.drawLine(21,27,27,21);
+            else {p.drawLine(24,20,24,24);p.drawPoint(24,28);}
+        }
+        p.end();
+        icon.addPixmap(pm);
     }
-    return getIcon(icon_name);
+    icon_cache_.insert(key,icon);
+    return icon;
 #elif defined(Q_OS_MACOS)
     QString icon_name;
 
@@ -675,6 +702,25 @@ void SeafileTrayIcon::refreshTrayIcon()
         setState(STATE_DAEMON_DOWN, tr("Seafile daemon unavailable"));
         return;
     }
+#ifdef Q_OS_WIN
+    // The popup model may be idle while hidden. Ask the daemon for its in-memory
+    // library IDs once per existing tray pass. No server or per-file polling.
+    QJsonArray pending;
+    QSet<QString> ids;
+    auto* rpc = seafApplet->rpcClient();
+    pending_known_ = rpc && rpc->getPendingUpdates(QString(), &pending);
+    for (const auto& row : pending) {
+        const auto id = row.toObject().value("repo_id").toString();
+        if (QUuid(id).isNull()) { pending_known_ = false; break; }
+        ids.insert(id);
+    }
+    if (pending_known_) pending_repos_ = ids;
+    if (!pending_known_ || !pending_repos_.isEmpty()) {
+        rotate_timer_->stop();
+        setState(STATE_SYNC_ERROR, issueNotice() + tr(" - Open Sync issues"));
+        return;
+    }
+#endif
     if (rotate_timer_->isActive()) {
         return;
     }
@@ -690,8 +736,13 @@ void SeafileTrayIcon::refreshTrayIcon()
         return;
     }
 
-    if (haveSyncError()) {
+    const auto notice=issueNotice();
+    if (!notice.isEmpty() && notice!=tr("Transfer pending")) {
+#ifdef Q_OS_WIN32
+        setState(STATE_SYNC_ERROR, notice);
+#else
         setState(STATE_SERVERS_NOT_CONNECTED, tr("have some sync error"));
+#endif
         return;
     }
 
@@ -701,6 +752,9 @@ void SeafileTrayIcon::refreshTrayIcon()
 void SeafileTrayIcon::refreshTrayIconToolTip()
 {
     if (!daemon_available_) return;
+#ifdef Q_OS_WIN
+    if (!pending_known_ || !pending_repos_.isEmpty()) return;
+#endif
     if (!seafApplet->settingsManager()->autoSync())
         return;
 
@@ -734,7 +788,7 @@ void SeafileTrayIcon::refreshTrayIconToolTip()
 void SeafileTrayIcon::onMessageClicked()
 {
     if (is_error_message_) {
-        showSyncErrorsDialog();
+        showIssues();
         return;
     }
     if (repo_id_.isEmpty())
@@ -765,7 +819,13 @@ void SeafileTrayIcon::checkTrayIconMessageQueue()
         if (pending_messages_.empty()) return;
         msg = pending_messages_.dequeue();
     }
-    QSystemTrayIcon::showMessage(msg.title, msg.message, msg.icon, kMessageDisplayTimeMSecs);
+#ifdef Q_OS_WIN32
+    // Leave warning and error severity to Windows.
+    if (msg.icon == QSystemTrayIcon::Information && !msg.is_error_message)
+        QSystemTrayIcon::showMessage(msg.title, msg.message, getIcon(":/images/seafile-32.png"), kMessageDisplayTimeMSecs);
+    else
+#endif
+        QSystemTrayIcon::showMessage(msg.title, msg.message, msg.icon, kMessageDisplayTimeMSecs);
     repo_id_ = msg.repo_id;
     commit_id_ = msg.commit_id;
     previous_commit_id_ = msg.previous_commit_id;
@@ -773,6 +833,87 @@ void SeafileTrayIcon::checkTrayIconMessageQueue()
     next_message_msec_ = now + kMessageDisplayTimeMSecs;
 }
 
+
+void SeafileTrayIcon::rememberReport(int code,const QString& repo,const QString& name,const QString& path)
+{
+    // A notification can arrive before history, or without a persistent row.
+    SyncError row{};
+    row.id=-1;
+    row.error_id=code;
+    row.repo_id=repo;
+    row.repo_name=name;
+    row.path=path;
+    row.timestamp=QDateTime::currentSecsSinceEpoch();
+    for(int i=0;i<session_reports_.size();++i) {
+        const auto &old=session_reports_.at(i);
+        if(old.repo_id==repo && old.error_id==code && old.path==path) {
+            session_reports_.removeAt(i);
+            break;
+        }
+    }
+    session_reports_.prepend(row);
+    if(session_reports_.size()>50)session_reports_.removeLast();
+}
+
+void SeafileTrayIcon::reconcileReports(const std::vector<SyncError>& rows)
+{
+    // Prefer a persistent report once it arrives, so a later explicit history
+    // removal cannot resurrect its matching receipt.
+    if(session_reports_.isEmpty())return;
+    for(const auto &row:rows){
+        const auto path=GraphiteIssues::pathText(row.path,row.repo_id);
+        if(path.isEmpty() || row.repo_id.isEmpty())continue;
+        for(int i=session_reports_.size()-1;i>=0;--i) {
+            const auto &receipt=session_reports_.at(i);
+            if(row.repo_id==receipt.repo_id && row.error_id==receipt.error_id && path==receipt.path &&
+               qAbs(row.timestamp-receipt.timestamp)<=120) session_reports_.removeAt(i);
+        }
+    }
+}
+
+bool SeafileTrayIcon::hasReport(const QString& id) const
+{
+    if(id.isEmpty())return false;
+    if(pendingFor(id) || !sync_errors_dialog_ || !sync_errors_dialog_->issuesAvailable() || failed_repos_.contains(id))return true;
+    for(const auto &row:session_reports_) if(row.repo_id==id)return true;
+    for(const auto &row:sync_errors_dialog_->recordedIssues())if(row.repo_id==id)return true;
+    return false;
+}
+
+QString SeafileTrayIcon::issueNotice() const
+{
+#ifdef Q_OS_WIN
+    if (!pending_repos_.isEmpty()) return tr("Incoming update pending");
+    if (!pending_known_) return tr("Status unavailable");
+#endif
+    const auto review=GraphiteIssues::statusOverride(sync_errors_dialog_ && sync_errors_dialog_->issuesAvailable(),
+        !failed_repos_.isEmpty() || clone_failed_, !session_reports_.isEmpty() ||
+        (sync_errors_dialog_ && !sync_errors_dialog_->recordedIssues().empty()),haveSyncError());
+    return review.isEmpty() && clone_pending_?tr("Transfer pending"):review;
+}
+
+void SeafileTrayIcon::showIssues()
+{
+    static QPointer<GraphiteIssues::Dialog> dialog;
+    if(!dialog) {
+        GraphiteIssues::Hooks hooks;
+        hooks.load=[this]{
+            const auto result=GraphiteIssues::loadLive(sync_errors_dialog_,session_reports_);
+            if(result.reposChecked)failed_repos_=result.failures;
+            if(result.clonesChecked){clone_failed_=result.cloneFailure;clone_pending_=result.clonePending;}
+            return result;
+        };
+        hooks.history=[this]{ if(seafApplet->rpcClient()->isConnected())showSyncErrorsDialog();
+            else QMessageBox::information(nullptr,tr("Sync issues"),tr("Reconnect the local service to open device history.")); };
+        hooks.scan=GraphiteIssues::scanCopies;
+        hooks.inspect=GraphiteIssues::inspectLive;
+        dialog=new GraphiteIssues::Dialog(hooks);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+    } else dialog->reload();
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
 
 void SeafileTrayIcon::showSyncErrorsDialog()
 {

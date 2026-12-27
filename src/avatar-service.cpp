@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QSaveFile>
 #include <QImage>
 #include <QQueue>
 #include <QHash>
@@ -8,6 +9,7 @@
 #include "seafile-applet.h"
 #include "configurator.h"
 #include "account-mgr.h"
+#include "account-scope.h"
 #include "api/requests.h"
 #include "utils/paint-utils.h"
 #include "utils/utils.h"
@@ -204,30 +206,57 @@ void AvatarService::start()
         }
     } while (0);
 
+    onAccountChanged();
     timer_->start(kCheckPendingInterval);
 }
 
-// fist check in-memory-cache, then check saved image on disk
-QImage AvatarService::loadAvatarFromLocal(const QString& email)
+QString AvatarService::avatarPathForEmail(const Account& account, const QString& email) const
 {
-    if (cache_.contains(email)) {
-        return cache_.value(email);
-    }
-
-    QImage ret;
-    if (avatarFileExists(email)) {
-        ret = QImage(getAvatarFilePath(email));
-        cache_[email] = ret;
-    }
-
-    return ret;
+    // The same username can exist at different ports or paths on one host.
+    const QString key = AccountScope::identity(account) + "/" + email + "/" +
+                        QString::number(kAvatarSizeFromServer);
+    return QDir(avatars_dir_).filePath(::md5(key));
 }
 
-QString AvatarService::avatarPathForEmail(const Account& account, const QString& email)
+qint64 AvatarService::cachedTimestamp(const Account& account, const QString& path) const
 {
-    return QDir(avatars_dir_)
-        .filePath(::md5(account.serverUrl.host() + email + "/" +
-                        QString::number(kAvatarSizeFromServer)));
+    if (!autoupdate_db_) return -1;
+    qint64 mtime = -1;
+    char *sql = sqlite3_mprintf(
+        "SELECT timestamp FROM Avatar WHERE filename = %Q AND url = %Q AND username = %Q",
+        path.toUtf8().data(), account.serverUrl.toEncoded().data(), account.username.toUtf8().data());
+    sqlite_foreach_selected_row(autoupdate_db_, sql, loadTimeStampCB, &mtime);
+    sqlite3_free(sql);
+    return mtime;
+}
+
+QImage AvatarService::loadAvatarFromLocal(const Account& account, const QString& email)
+{
+    const QString path = avatarPathForEmail(account, email);
+    const auto hit = cache_.constFind(path);
+    if (hit != cache_.constEnd()) return hit.value();
+
+    QImage image(path);
+    qint64 mtime = -1;
+    if (!image.isNull()) {
+        mtime = cachedTimestamp(account, path);
+    } else {
+        // Only reuse a 9.0.22 host-only file when its database row identifies
+        // this exact account. Leave the old file and row in place for rollback.
+        const auto legacy = QDir(avatars_dir_).filePath(::md5(account.serverUrl.host() +
+                            email + "/" + QString::number(kAvatarSizeFromServer)));
+        if (QFileInfo::exists(legacy)) {
+            mtime = cachedTimestamp(account, legacy);
+            if (mtime >= 0) image.load(legacy);
+        }
+    }
+    // A missing or undecodable image needs an unconditional fetch. A cache
+    // miss is never a reason to write to the account database.
+    if (!image.isNull()) {
+        cache_.insert(path, image);
+        timestamps_.insert(path, mtime);
+    }
+    return image;
 }
 
 void AvatarService::fetchImageFromServer(const QString& email)
@@ -240,23 +269,9 @@ void AvatarService::fetchImageFromServer(const QString& email)
         return;
     }
 
-    if (!seafApplet->accountManager()->hasAccount())
-        return;
-    const Account& account = seafApplet->accountManager()->accounts().front();
-    // Why we initialize mtime to -1 instead of 0? Because sometimes
-    // the mtime returned by the server is 0, so we must initialize it
-    // to -1 as a special value to indicate there is no local cache
-    // for this avatar yet.
-    qint64 mtime = -1;
-
-    if (autoupdate_db_) {
-        char *zql = sqlite3_mprintf("SELECT timestamp FROM Avatar "
-                                    "WHERE filename = %Q",
-                                    avatarPathForEmail(account, email).toUtf8().data());
-        sqlite_foreach_selected_row(autoupdate_db_, zql, loadTimeStampCB, &mtime);
-        sqlite3_free(zql);
-    }
-
+    const Account account = seafApplet->accountManager()->currentAccount();
+    if (!account.isValid()) return;
+    const qint64 mtime = timestamps_.value(avatarPathForEmail(account, email), -1);
     get_avatar_req_ = new GetAvatarRequest(account, email, mtime, kAvatarSizeFromServer);
 
     connect(get_avatar_req_, SIGNAL(success(const QImage&)),
@@ -269,104 +284,57 @@ void AvatarService::fetchImageFromServer(const QString& email)
 
 void AvatarService::onGetAvatarSuccess(const QImage& img)
 {
-    if (!get_avatar_req_) {
-        return;
-    }
+    if (!get_avatar_req_ || sender() != get_avatar_req_) return;
+    auto *request = get_avatar_req_;
+    get_avatar_req_ = nullptr;
+    request->deleteLater();
+    const Account account = request->account();
+    if (!AccountScope::matches(account, seafApplet->accountManager()->currentAccount())) return;
 
-    const QString email = get_avatar_req_->email();
+    const QString email = request->email();
+    queue_->clearWait(email);
+    if (img.isNull()) return; // Server reported no change.
 
-    // if no change? early return
-    if (img.isNull()) {
-        get_avatar_req_->deleteLater();
-        get_avatar_req_ = NULL;
+    const QString path = avatarPathForEmail(account, email);
+    if (timestamps_.contains(path) && timestamps_.value(path) == request->mtime()
+        && cache_.value(path) == img) return;
+    cache_.insert(path, img);
+    timestamps_.insert(path, request->mtime());
 
-        queue_->clearWait(email);
-        return;
-    }
-
-    image_ = img;
-
-    cache_[email] = img;
-
-    // save image to avatars/ folder
-    QString path = avatarPathForEmail(get_avatar_req_->account(), email);
-    if (!img.save(path, "PNG")) {
-        qWarning("Unable to save new avatar file %s", path.toUtf8().data());
-    }
-
-    // update cache db
-    if (autoupdate_db_) {
-        QString mtime = QString::number(get_avatar_req_->mtime());
-        char *zql = sqlite3_mprintf(
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || !img.save(&file, "PNG") || !file.commit()) {
+        qWarning("Unable to save updated avatar");
+    } else if (autoupdate_db_) {
+        char *sql = sqlite3_mprintf(
             "REPLACE INTO Avatar(filename, timestamp, url, username) "
             "VALUES (%Q, %Q, %Q, %Q)",
-            path.toUtf8().data(),
-            mtime.toUtf8().data(),
-            get_avatar_req_->account().serverUrl.toEncoded().data(),
-            get_avatar_req_->account().username.toUtf8().data());
-        sqlite_query_exec(autoupdate_db_, zql);
-        sqlite3_free(zql);
+            path.toUtf8().data(), QString::number(request->mtime()).toUtf8().data(),
+            account.serverUrl.toEncoded().data(), account.username.toUtf8().data());
+        sqlite_query_exec(autoupdate_db_, sql);
+        sqlite3_free(sql);
     }
-
     emit avatarUpdated(email, img);
-
-    get_avatar_req_->deleteLater();
-    get_avatar_req_ = NULL;
-
-    queue_->clearWait(email);
 }
 
-void AvatarService::onGetAvatarFailed(const ApiError& error)
+void AvatarService::onGetAvatarFailed(const ApiError&)
 {
-    if (!get_avatar_req_) {
-        return;
-    }
-    const QString email = get_avatar_req_->email();
-    get_avatar_req_->deleteLater();
-    get_avatar_req_ = NULL;
-
-    queue_->enqueueAndBackoff(email);
+    if (!get_avatar_req_ || sender() != get_avatar_req_) return;
+    auto *request = get_avatar_req_;
+    get_avatar_req_ = nullptr;
+    request->deleteLater();
+    if (AccountScope::matches(request->account(), seafApplet->accountManager()->currentAccount()))
+        queue_->enqueueAndBackoff(request->email());
 }
 
 QImage AvatarService::getAvatar(const QString& email)
 {
-    QImage img = loadAvatarFromLocal(email);
-
-    // TODO: check the timestamp of the cached avatar and update it if too old,
-    // e.g. cached more than one hour ago. We use timestamps when asking the
-    // server for avatars so updating avatars should be a light weight
-    // operation.
-
-    // update all avatars if feature autoupdate enabled or img is null
-    if (autoupdate_db_ || img.isNull()) {
-        if (!get_avatar_req_ || get_avatar_req_->email() != email) {
-            queue_->enqueue(email);
-        }
-    }
-    if (img.isNull()) {
+    const Account account = seafApplet->accountManager()->currentAccount();
+    if (!account.isValid() || email.isEmpty() || avatars_dir_.isEmpty())
         return QImage(":/images/account.png");
-    } else {
-        return img;
-    }
-}
-
-QString AvatarService::getAvatarFilePath(const QString& email)
-{
-    const Account& account = seafApplet->accountManager()->accounts().front();
-    return avatarPathForEmail(account, email);
-}
-
-bool AvatarService::avatarFileExists(const QString& email)
-{
-    QString path = getAvatarFilePath(email);
-    bool ret = QFileInfo(path).exists();
-
-    if (!ret) {
-        char *zql = sqlite3_mprintf("DELETE FROM Avatar WHERE filename = %Q", path.toUtf8().data());
-        sqlite_query_exec (autoupdate_db_, zql);
-        sqlite3_free(zql);
-    }
-    return ret;
+    const QImage img = loadAvatarFromLocal(account, email);
+    if ((autoupdate_db_ || img.isNull()) && (!get_avatar_req_ || get_avatar_req_->email() != email))
+        queue_->enqueue(email);
+    return img.isNull() ? QImage(":/images/account.png") : img;
 }
 
 void AvatarService::checkPendingRequests()
@@ -385,10 +353,17 @@ void AvatarService::checkPendingRequests()
 
 void AvatarService::onAccountChanged()
 {
+    const Account account = seafApplet->accountManager()->currentAccount();
+    const QString scope = account.isValid() ? AccountScope::credentials(account) : QString();
+    if (scope == session_scope_) return;
+    session_scope_ = scope;
     queue_->reset();
     if (get_avatar_req_) {
+        disconnect(get_avatar_req_, nullptr, this, nullptr);
+        get_avatar_req_->cancel();
         get_avatar_req_->deleteLater();
         get_avatar_req_ = NULL;
     }
     cache_.clear();
+    timestamps_.clear();
 }

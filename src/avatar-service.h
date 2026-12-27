@@ -45,17 +45,17 @@ private:
 
     static AvatarService *singleton_;
 
-    QImage loadAvatarFromLocal(const QString& email);
+    QImage loadAvatarFromLocal(const Account& account, const QString& email);
     void fetchImageFromServer(const QString& email);
-    QString avatarPathForEmail(const Account& account, const QString& email);
-    QString getAvatarFilePath(const QString& email);
-    bool avatarFileExists(const QString& email);
+    QString avatarPathForEmail(const Account& account, const QString& email) const;
+    qint64 cachedTimestamp(const Account& account, const QString& path) const;
 
     GetAvatarRequest *get_avatar_req_;
 
     QString avatars_dir_;
 
-    QImage image_;
+    QString session_scope_;
+    QHash<QString, qint64> timestamps_;
 
     QHash<QString, QImage> cache_;
 
@@ -63,7 +63,7 @@ private:
 
     QTimer *timer_;
 
-    struct sqlite3 *autoupdate_db_;
+    struct sqlite3 *autoupdate_db_ = nullptr;
 };
 
 

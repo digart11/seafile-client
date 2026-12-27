@@ -56,7 +56,11 @@ LocalRepo LocalRepo::fromGObject(GObject *obj)
 
 void LocalRepo::setSyncState(const QString &state, const int error) {
     sync_error_code = error;
-    if (state == "synchronized") {
+    if (state == "synchronized" && error == SYNC_ERROR_ID_CHECKOUT_FILE) {
+        // Never let an outstanding checkout inherit a successful revision label.
+        sync_state_str = sync_error_str = QObject::tr("Incoming update pending");
+        sync_state = SYNC_STATE_ERROR;
+    } else if (state == "synchronized") {
         sync_state_str = QObject::tr("synchronized");
         sync_state = SYNC_STATE_DONE;
 

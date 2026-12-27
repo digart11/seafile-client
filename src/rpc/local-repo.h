@@ -47,8 +47,8 @@ public:
     QString sync_error_str;
     int sync_error_code = SYNC_ERROR_ID_NO_ERROR;
     QString sync_error_detail;
-    int transfer_percentage;
-    int transfer_rate;
+    int transfer_percentage = -1;
+    int transfer_rate = -1;
     bool has_data_transfer;
 
     LocalRepo()
@@ -72,6 +72,11 @@ public:
             && encrypted == rhs.encrypted
             && auto_sync == rhs.auto_sync
             && sync_state == rhs.sync_state
+            && worktree_invalid == rhs.worktree_invalid
+            && has_data_transfer == rhs.has_data_transfer
+            && last_sync_time == rhs.last_sync_time
+            && sync_error_code == rhs.sync_error_code
+            && sync_error_detail == rhs.sync_error_detail
             && rt_state == rhs.rt_state
             && sync_state_str == rhs.sync_state_str
             && sync_error_str == rhs.sync_error_str

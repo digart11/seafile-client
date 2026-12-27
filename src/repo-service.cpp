@@ -33,6 +33,9 @@
 
 #include "repo-service.h"
 #include "ui/cloud-folder.h"
+#ifdef Q_OS_WIN
+#include "ui/library-root-icon.h"
+#endif
 #include "sync-paths.h"
 #include "repo-service-helper.h"
 #include "open-local-helper.h"
@@ -144,6 +147,12 @@ SINGLETON_IMPL(RepoService)
 RepoService::RepoService(QObject *parent)
     : QObject(parent), synced_subfolder_db_(NULL)
 {
+#ifdef Q_OS_WIN
+    connect(this, &RepoService::selectiveOverlayMappingsChanged, this, [this] {
+        // A child can become selective after the daemon registered its path.
+        icon_mappings_dirty_ = true;
+    });
+#endif
     refresh_timer_ = new QTimer(this);
     connect(refresh_timer_, SIGNAL(timeout()), this, SLOT(refresh()));
     list_repo_req_ = NULL;
@@ -274,14 +283,38 @@ void RepoService::observeLocalRepo(const QString& repoId, const LocalRepo& repo)
 
 void RepoService::observeLocalRepos(const std::vector<LocalRepo>& repos)
 {
+    static bool checkedCloudIcon=false;
+    if(!checkedCloudIcon){
+        checkedCloudIcon=true;
+        CloudFolder::upgradeManagedDefault();
+    }
     QMap<QString, QString> worktrees;
     for (const auto& repo : repos) {
         const QString worktree = registeredWorktree(repo);
         if (repo.isValid() && !worktree.isEmpty())
             worktrees.insert(repo.id, worktree);
     }
-    if (worktrees != observed_worktrees_)
+    if (icon_mappings_dirty_ || worktrees != observed_worktrees_) {
         updateLibraryIcons(worktrees);
+        return;
+    }
+    // No extra RPC or timer. Retry only from a complete fresh worktree snapshot.
+    for (const auto& root : library_icon_retries_.keys()) {
+        if (library_icon_retries_.value(root).second.hasExpired())
+            applyLibraryIconWithRetry(root);
+    }
+}
+
+void RepoService::applyLibraryIconWithRetry(const QString& root)
+{
+    if (CloudFolder::applyLibraryIcon(root)) {
+        library_icon_retries_.remove(root);
+        return;
+    }
+    if (!LibraryRootIcon::scheduleRetry(library_icon_retries_[root])) {
+        library_icon_retries_.remove(root);
+        qWarning("Library icon retry limit reached. The next registration or client restart will retry.");
+    }
 }
 
 void RepoService::updateLibraryIcons(const QMap<QString, QString>& worktrees)
@@ -324,16 +357,25 @@ void RepoService::updateLibraryIcons(const QMap<QString, QString>& worktrees)
             targets.insert(root, true);
     }
 
+    icon_mappings_dirty_ = false;
+    QSet<QString> linked;
+    for (auto it = worktrees.cbegin(); it != worktrees.cend(); ++it) {
+        if (observed_worktrees_.value(it.key()) != it.value())
+            linked.insert(it.value());
+    }
+    for (const auto& root : library_icon_retries_.keys()) {
+        if (!targets.value(root) || linked.contains(root)) library_icon_retries_.remove(root);
+    }
     const auto previousTargets = library_icon_targets_;
     observed_worktrees_ = worktrees;
     library_icon_targets_ = targets;
     // Subsequent status reads for the same root need no desktop.ini inspection.
     for (auto it = targets.cbegin(); it != targets.cend(); ++it) {
         const auto previous = previousTargets.constFind(it.key());
-        if (previous != previousTargets.cend() && previous.value() == it.value())
+        if (!linked.contains(it.key()) && previous != previousTargets.cend() && previous.value() == it.value())
             continue;
         if (it.value())
-            CloudFolder::applyLibraryIcon(it.key());
+            applyLibraryIconWithRetry(it.key());
         else
             CloudFolder::suppressLibraryIcon(it.key());
     }

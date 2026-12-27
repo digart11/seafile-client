@@ -126,7 +126,8 @@ QString EventDetailsFileItem::etype_desc() const
         return QObject::tr("Added");
       case DIR_DELETED:
         return QObject::tr("Deleted");
-    };
+    }
+    return QObject::tr("Unknown");
 }
 
 QIcon EventDetailsFileItem::etype_icon() const
@@ -144,7 +145,8 @@ QIcon EventDetailsFileItem::etype_icon() const
         return awesome->icon(icon_plus, QColor("#6CC644"));
       case DIR_DELETED:
         return awesome->icon(icon_minus, QColor("#BD2C00"));
-    };
+    }
+    return QIcon();
 }
 
 const char* EventDetailsFileItem::etype_color() const
@@ -162,7 +164,8 @@ const char* EventDetailsFileItem::etype_color() const
         return "#6CC644";
       case DIR_DELETED:
         return "#BD2C00";
-    };
+    }
+    return "#B4B8C5";
 }
 
 bool EventDetailsFileItem::isFileOpenable() const

@@ -23,7 +23,6 @@ class LocalRepo;
 class ApiError;
 class CloneTasksDialog;
 class FileUploadTask;
-class SyncErrorsDialog;
 
 class RepoTreeView : public QTreeView {
     Q_OBJECT
@@ -134,7 +133,6 @@ private:
     QModelIndex current_drop_target_;
     QModelIndex previous_drop_target_;
 
-    SyncErrorsDialog *sync_errors_dialog_;
 };
 
 #endif // SEAFILE_CLIENT_REPO_TREE_VIEW_H

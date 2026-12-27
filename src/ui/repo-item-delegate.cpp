@@ -18,7 +18,8 @@
 #include "repo-service.h"
 #include "QtAwesome.h"
 #include "sync-error-service.h"
-#include "utils/seafile-error.h"
+#include "tray-icon.h"
+#include "graphite-issue-info.h"
 
 #include "repo-item-delegate.h"
 
@@ -62,11 +63,11 @@ const int kMarginBetweenRepoNameAndStatus = 20;
 
 const char *kRepoNameColor = "#141414";
 const char *kRepoNameColorHighlighted = "#544D49";
-const char *kTimestampColor = "#AAAAAA";
-const char *kTimestampColorHighlighted = "#9D9B9A";
+const char *kTimestampColor = "#596373";
+const char *kTimestampColorHighlighted = "#515B69";
 const int kRepoNameFontSize = 14;
 //const int kTimestampFontSize = 12;
-const int kRepoDescriptionFontSizeAlpha = 10;
+const int kRepoDescriptionFontSizeAlpha = 12;
 const int kRepoCategoryNameFontSize = 14;
 //const int kRepoCategoryCountFontSize = 12;
 const int kRepoCategoryCountFontSizeAlpha = 14;
@@ -84,6 +85,14 @@ const char *kRepoCategoryBackgroundColor = "white";
 //const int kRepoCategoryCountMarginRight = 10;
 const int kRepoCategoryCountMarginRightAlpha = 20;
 const char *kRepoCategoryCountColor = "#AAAAAA";
+
+QString issueTooltip(int code)
+{
+    QString text = GraphiteIssues::reason(code) + "\n" + GraphiteIssues::guidance(code);
+    if (code >= 0 && code != SYNC_ERROR_ID_NO_ERROR)
+        text += "\n" + QObject::tr("Error code: %1").arg(code);
+    return text;
+}
 
 } // namespace
 
@@ -252,22 +261,21 @@ void RepoItemDelegate::paintRepoItem(QPainter *painter,
     if (r.isValid()) {
         if (r.sync_state == LocalRepo::SYNC_STATE_ING) {
             description = r.sync_state_str;
-            if (r.has_data_transfer) {
-                int rate, percent;
-                if (seafApplet->rpcClient()->getRepoTransferInfo(r.id, &rate, &percent) == 0) {
-                    description += ", " + QString::number(percent) + "%";
-                }
-            }
+            // Use the same status sample as the row. Never issue RPCs while painting.
+            if (r.has_data_transfer && r.rt_state == "data" && r.transfer_percentage >= 0)
+                description += QObject::tr(", %1% of blocks").arg(r.transfer_percentage);
         } else if (r.sync_state == LocalRepo::SYNC_STATE_ERROR) {
-            description = r.getErrorString();
+            description = GraphiteIssues::category(r.sync_error_code);
         } else if (r.sync_state == LocalRepo::SYNC_STATE_DONE && repo_err_id >= 0) {
-            description = translateFileSyncErrorCode(repo_err_id);
+            description = tr("Earlier issue · %1").arg(GraphiteIssues::category(repo_err_id));
+        } else if (r.sync_state==LocalRepo::SYNC_STATE_DONE && seafApplet->trayIcon()->hasReport(r.id)) {
+            description=tr("Check sync issues");
         }
     } else {
         const CloneTask& task = item->cloneTask();
         if (task.isValid() && task.isDisplayable()) {
-            if (task.error_str.length() > 0) {
-                description = task.error_str;
+            if (task.state == "error" || !task.error_str.isEmpty()) {
+                description = GraphiteIssues::category(task.error_code);
             } else {
                 description = task.state_str;
             }
@@ -447,10 +455,10 @@ QIcon RepoItemDelegate::getSyncStatusIcon(const RepoItem *item, int err_id) cons
     const LocalRepo& repo = item->localRepo();
     QString icon;
     if (!repo.isValid()) {
-        icon = "cloud-unsynced";
+        icon = item->cloneTask().state == "error" ? "exclamation" : "cloud-unsynced";
     } else if (!seafApplet->settingsManager()->autoSync()) {
         icon = "pause";
-    } else if (repo.sync_state == LocalRepo::SYNC_STATE_DONE && err_id >= 0) {
+    } else if (repo.sync_state == LocalRepo::SYNC_STATE_DONE && (err_id >= 0 || seafApplet->trayIcon()->hasReport(repo.id))) {
         icon = "exclamation";
     } else {
         switch (repo.sync_state) {
@@ -511,22 +519,23 @@ void RepoItemDelegate::showRepoItemToolTip(const RepoItem *item,
     QString text;
     if (local_repo.isValid()) {
         if (local_repo.sync_state == LocalRepo::SYNC_STATE_ERROR) {
-            text = local_repo.getErrorString();
+            text = issueTooltip(local_repo.sync_error_code);
         } else if (local_repo.sync_state == LocalRepo::SYNC_STATE_DONE && repo_err_id >= 0) {
-            text = translateFileSyncErrorCode(repo_err_id);
+            text = tr("Earlier library warning") + "\n" + issueTooltip(repo_err_id);
         } else {
-            text = local_repo.sync_state_str;
+            text = local_repo.sync_state==LocalRepo::SYNC_STATE_DONE && seafApplet->trayIcon()->hasReport(local_repo.id)
+                ? tr("Check sync issues") : local_repo.sync_state_str;
         }
     } else {
         const CloneTask& task = item->cloneTask();
         if (task.isValid() && task.isDisplayable()) {
-            if (task.error_str.length() > 0) {
-                text = task.error_str;
+            if (task.state == "error" || !task.error_str.isEmpty()) {
+                text = issueTooltip(task.error_code);
             } else {
                 text = task.state_str;
             }
         }
     }
 
-    QToolTip::showText(global_pos, text, viewport, rect);
+    QToolTip::showText(global_pos, QStringLiteral("<qt>") + text.toHtmlEscaped().replace("\n", "<br>") + "</qt>", viewport, rect);
 }

@@ -1,6 +1,7 @@
 // Microsoft Visual C++ generated resource script.
 //
 #include "resource.h"
+#include "src/digart-version.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 /////////////////////////////////////////////////////////////////////////////
@@ -62,7 +63,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-IDI_ICON1               ICON                    "seafile.ico"
+IDI_ICON1               ICON                    "images\\orange-cloud.ico"
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -71,8 +72,8 @@ IDI_ICON1               ICON                    "seafile.ico"
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 9,0,22,0
- PRODUCTVERSION 9,0,22,0
+ FILEVERSION DIGART_VERSION_PARTS
+ PRODUCTVERSION DIGART_VERSION_PARTS
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -88,13 +89,19 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "HaiWenHuZhi ltd."
-            VALUE "FileDescription", "Seafile (digART Edition)"
-            VALUE "FileVersion", "9.0.22.0"
+#ifdef GRAPHITE_PREVIEW
+            VALUE "FileDescription", "Seafile digART Mod - offline preview"
+            VALUE "InternalName", "Graphite-Preview.exe"
+            VALUE "OriginalFilename", "Graphite-Preview.exe"
+#else
+            VALUE "FileDescription", "Seafile digART Mod"
             VALUE "InternalName", "seafile-applet.exe"
-            VALUE "LegalCopyright", "Copyright (C) 2021"
             VALUE "OriginalFilename", "seafile-applet.exe"
+#endif
+            VALUE "FileVersion", DIGART_FILE_VERSION
+            VALUE "LegalCopyright", "Copyright (C) 2021"
             VALUE "ProductName", "Seafile (digART Edition)"
-            VALUE "ProductVersion", "9.0.22.0"
+            VALUE "ProductVersion", DIGART_MOD_VERSION
         END
     END
     BLOCK "VarFileInfo"

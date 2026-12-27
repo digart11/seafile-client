@@ -115,7 +115,7 @@ void DownloadRepoDialog::switchMode()
 
 void DownloadRepoDialog::updateSyncMode()
 {
-    const QString link = QStringLiteral("<a style=\"color:#FF9A2A\" href=\"#\">%1</a>");
+    const QString link = QStringLiteral("<a href=\"#\">%1</a>");
     if (manual_merge_mode_) {
         mOperationText->setText(tr("Sync with this existing folder:"));
         mSwitchModeHint->setText(tr("or %1").arg(link.arg(tr("create a new sync folder"))));

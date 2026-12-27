@@ -67,7 +67,7 @@ QString libraryIconLockPath(const QString& root)
 }
 QByteArray folderIcon()
 {
-    QFile approved(QStringLiteral(":/images/sea.ico"));
+    QFile approved(QStringLiteral(":/images/library-folder.ico"));
     return approved.open(QIODevice::ReadOnly) ? approved.readAll() : QByteArray();
 }
 void removeCachedIcon(const QString& path)
@@ -440,54 +440,85 @@ private:
 };
 }
 
-void CloudFolder::applyLibraryIcon(const QString& root)
+void CloudFolder::upgradeManagedDefault()
 {
 #ifdef Q_OS_WIN32
-    if (root.isEmpty() || QFileInfo(root).isSymLink())
-        return;
+    // Only the exact legacy default in our per-user cache is eligible.
+    // The existing transaction rechecks ownership, containment and INI bytes.
+    const auto root=configuredRoot();
+    if(root.isEmpty() || !QDir::isAbsolutePath(root))return;
+    const QFileInfo folder(root);
+    if(!folder.isDir() || folder.isSymLink() || folder.isJunction())return;
+    const auto canonical=folder.canonicalFilePath();
+    if(canonical.isEmpty() || !SyncPaths::same(root,canonical))return;
+    QSettings settings;
+    const auto key=iconKey(canonical);
+    if(!settings.value(key+"customSource").toString().isEmpty() ||
+       settings.contains(key+"pendingIcon") || !settings.contains(key+"iniBytes"))return;
+    const QFileInfo cached(settings.value(key+"iconPath").toString());
+    if(!cached.isFile() || cached.isSymLink() || cached.suffix().toLower()!="ico" ||
+        !SyncPaths::same(cached.canonicalPath(),QFileInfo(iconCache()).canonicalFilePath()))return;
+    QFile previous(":/images/sea.ico"), existing(cached.absoluteFilePath());
+    if(!previous.open(QIODevice::ReadOnly) || !existing.open(QIODevice::ReadOnly) ||
+       existing.size()!=previous.size() || existing.readAll()!=previous.readAll())return;
+    existing.close();
+    if(!QFileInfo::exists(QDir(canonical).filePath("desktop.ini")))return;
+    QString error;
+    if(!customize(canonical,true,&error)) qWarning("Kept previous Cloud icon. Automatic upgrade unavailable.");
+#endif
+}
 
+bool CloudFolder::applyLibraryIcon(const QString& root)
+{
+#ifdef Q_OS_WIN32
+    const QString native = QDir::toNativeSeparators(root);
+    if (root.isEmpty() || !QDir::isAbsolutePath(root)) return true;
+    const DWORD attrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(native.utf16()));
+    if (attrs == INVALID_FILE_ATTRIBUTES) return false;
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return true;
     const QString canonical = QFileInfo(root).canonicalFilePath();
-
-    if (canonical.isEmpty() ||
-        !QFileInfo(canonical).isDir() ||
-        QDir(canonical).isRoot())
-        return;
+    if (canonical.isEmpty()) return false;
+    if (QDir(canonical).isRoot()) return true;
 
     const QString key = iconKey(canonical);
     const QString iniPath = QDir(canonical).filePath("desktop.ini");
-
     QSettings settings;
-
     QString error;
-    // Finish any transaction made by the previous cached-icon implementation
-    // before considering migration. Default-parent customization stays separate.
-    if (!LibraryRootIcon::installedIconWorks(&error) || !validateRoot(canonical, &error) ||
-        !reconcileIcon(settings, key, iniPath, &error)) {
+    // Finish any prior cached-icon transaction only after validating the
+    // replacement. The normal path validates the installed asset once in apply().
+    if (!validateRoot(canonical, &error) ||
+        (settings.contains(key + "pendingIni") &&
+         (!LibraryRootIcon::installedIconWorks(&error) || !reconcileIcon(settings, key, iniPath, &error)))) {
         qWarning("Could not recover Seafile library icon: %s", qPrintable(error));
-        return;
+        return false;
     }
-    if (!QDir().mkpath(iconCache())) return;
+    if (!QDir().mkpath(iconCache())) return false;
     const QString lockPath = libraryIconLockPath(canonical);
-    bool changed = false;
-    if (!LibraryRootIcon::apply(canonical, settings, key, lockPath, &changed, &error))
-        qWarning("Could not apply Seafile library icon: %s",
-                 qPrintable(error));
-    else if (changed)
-        notifyFolder(canonical);
+    bool changed = false, preserved = false;
+    if (!LibraryRootIcon::apply(canonical, settings, key, lockPath, &changed, &error, &preserved)) {
+        if (!preserved) qWarning("Could not apply Seafile library icon: %s", qPrintable(error));
+        return preserved;
+    }
+    if (changed) notifyFolder(canonical);
 #else
     Q_UNUSED(root);
 #endif
+    return true;
 }
 
 void CloudFolder::suppressLibraryIcon(const QString& worktree)
 {
 #ifdef Q_OS_WIN
+    const QString supplied = QDir::toNativeSeparators(worktree);
+    const DWORD suppliedAttrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(supplied.utf16()));
+    if (suppliedAttrs == INVALID_FILE_ATTRIBUTES || (suppliedAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) return;
     const QString root = SyncPaths::resolved(worktree);
     if (root.isEmpty() || !QFileInfo(root).isDir())
         return;
     const QString key = iconKey(root);
     QSettings settings;
-    if (!settings.contains(key + "wasReadOnly") || settings.value(key + "wasReadOnly").toBool())
+    if (!settings.value(key + "customSource").toString().isEmpty() ||
+        !settings.contains(key + "wasReadOnly") || settings.value(key + "wasReadOnly").toBool())
         return;
     QLockFile lock(libraryIconLockPath(root));
     if (!lock.tryLock(0))
@@ -546,6 +577,26 @@ QString CloudFolder::defaultSyncParent()
     const QString root = configuredRoot();
     return root.isEmpty() ? seafApplet->configurator()->worktreeDir() : root;
 }
+bool CloudFolder::saveInitialParent(const QString& root, QString* error)
+{
+    // The native private data and worktree.ini paths are independent of
+    // this UI default. Never move them or overwrite an existing preference.
+    QSettings settings;
+    if (!seafApplet->configurator()->firstUse() || settings.contains(kRootKey) ||
+        SyncPaths::same(root, SyncPaths::resolved(defaultSyncParent())))
+        return true;
+    if (!validateRoot(root, error) || !outsideRepositories(root, error))
+        return false;
+    settings.setValue(kRootKey, root);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return fail(error, QObject::tr("Could not save the main synchronization folder."));
+#ifdef Q_OS_WIN
+    RepoService::instance()->refreshExplorerNavigation();
+#endif
+    return true;
+}
+
 bool CloudFolder::openInExplorer(const QString& path)
 {
 #ifdef Q_OS_WIN32

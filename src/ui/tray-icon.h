@@ -4,6 +4,9 @@
 #include <QSystemTrayIcon>
 #include <QHash>
 #include <QQueue>
+#include <QSet>
+#include <vector>
+#include "rpc/sync-error.h"
 
 #include "account.h"
 #include "log-uploader.h"
@@ -32,6 +35,9 @@ public:
         STATE_TRANSFER_2,
         STATE_SERVERS_NOT_CONNECTED,
         STATE_HAVE_UNREAD_MESSAGE,
+#ifdef Q_OS_WIN32
+        STATE_SYNC_ERROR,
+#endif
     };
 
     void start();
@@ -56,6 +62,13 @@ public:
     }
 
     bool haveSyncError() const { return have_sync_errors_; }
+
+    QString issueNotice() const;
+    bool pendingFor(const QString& id) const { return pending_repos_.contains(id); }
+    bool hasReport(const QString& id) const;
+    void rememberReport(int code,const QString& repo,const QString& name,const QString& path);
+    void reconcileReports(const std::vector<SyncError>& rows);
+    void showIssues();
 
 public slots:
     void showSettingsWindow();
@@ -153,6 +166,12 @@ private:
     qint64 next_message_msec_;
 
     SyncErrorsDialog *sync_errors_dialog_;
+    QSet<QString> failed_repos_;
+    QSet<QString> pending_repos_;
+    bool pending_known_ = false;
+    QList<SyncError> session_reports_;
+    bool clone_failed_ = false;
+    bool clone_pending_ = false;
     AboutDialog *about_dialog_;
     LogDirUploader *log_dir_uploader_;
     bool have_sync_errors_  = false;

@@ -1,6 +1,7 @@
 #include <QtWidgets>
 
 #include "seafile-applet.h"
+#include "digart-version.h"
 #include "utils/utils.h"
 
 #include "about-dialog.h"
@@ -14,9 +15,10 @@ AboutDialog::AboutDialog(QWidget *parent)
     setWindowFlags((windowFlags() & ~Qt::WindowContextHelpButtonHint) |
                    Qt::WindowStaysOnTopHint);
 
-    version_text_ = tr("<h2>%1</h2><p>Version %2</p><p style='font-size:small'>(digART Edition)</p>")
+    version_text_ = tr("<h2>%1</h2><p>Seafile %2 · digART Mod %3</p>")
                        .arg(getBrand())
-	               .arg(STRINGIZE(SEAFILE_CLIENT_VERSION))
+                       .arg(STRINGIZE(SEAFILE_CLIENT_VERSION))
+                       .arg(QStringLiteral(DIGART_MOD_VERSION))
 #ifdef SEAFILE_CLIENT_REVISION
                        .append(tr("<h5> REV %1 </h5>"))
                        .arg(STRINGIZE(SEAFILE_CLIENT_REVISION))

@@ -12,7 +12,7 @@
 
 class QTimer;
 class QStackedWidget;
-class QSizeGrip;
+class QPushButton;
 class QLabel;
 class QEvent;
 
@@ -28,6 +28,11 @@ public:
     SyncErrorsDialog(QWidget *parent=0);
     void updateErrors();
 
+    // UI-thread snapshots from the existing history poll. Copy a record before
+    // entering a nested event loop, as the next refresh may replace its row.
+    const std::vector<SyncError>& recordedIssues() const;
+    bool issuesAvailable() const;
+
     void showEvent(QShowEvent *event);
     void closeEvent(QCloseEvent *event);
 
@@ -38,13 +43,7 @@ private slots:
 private:
     void createEmptyView();
 
-    QLabel *brand_label_;
-    QPushButton *minimize_button_;
-    QPushButton *close_button_;
-    QPoint old_pos_;
-
-    QSizeGrip *resizer_;
-
+    QPushButton *details_button_;
     QStackedWidget *stack_;
     SyncErrorsTableView *table_;
     SyncErrorsTableModel *model_;
@@ -61,23 +60,12 @@ public:
     SyncErrorsTableView(QWidget *parent=0);
 
     void contextMenuEvent(QContextMenuEvent *event);
-    void resizeEvent(QResizeEvent *event);
+
 signals:
     void refreshModel();
 
 private slots:
     void onItemDoubleClicked(const QModelIndex& index);
-    void onDeleteFileAsyncError();
-
-private:
-    void createContextMenu();
-    void prepareContextMenu(const SyncError& error);
-
-private:
-    QMenu *context_menu_;
-    QAction *delete_action_;
-    int id_;
-    QList<SyncError> selected_sync_errors_;
 };
 
 
@@ -87,6 +75,7 @@ class SyncErrorsTableModel : public QAbstractTableModel
 public:
     SyncErrorsTableModel(QObject *parent=0);
     bool historyAvailable() const { return history_available_; }
+    const std::vector<SyncError>& recordedIssues() const { return errors_; }
 
     int rowCount(const QModelIndex& parent=QModelIndex()) const;
     int columnCount(const QModelIndex& parent=QModelIndex()) const;
@@ -95,8 +84,6 @@ public:
     QVariant headerData(int section, Qt::Orientation orientation, int role) const;
 
     SyncError errorAt(size_t i) const { return (i >= errors_.size()) ? SyncError() : errors_[i]; }
-
-    void onResize(const QSize& size);
 
 signals:
     void sigSyncErrorUpdated();
@@ -109,10 +96,6 @@ private:
 
     std::vector<SyncError> errors_;
     QTimer *update_timer_;
-    int repo_name_column_width_;
-    int server_column_width_;
-    int path_column_width_;
-    int error_column_width_;
     int current_id_ = 0;
     bool history_available_ = false;
 };

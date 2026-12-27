@@ -48,11 +48,11 @@ CloneTask CloneTask::fromGObject(GObject *obj)
 
 QString CloneTask::calcProgress(int64_t done, int64_t total)
 {
-    if (total == 0) {
+    if (total <= 0 || done < 0 || done > total) {
         return QString();
     }
 
-    int64_t percentage = done * 100 / total;
+    const int percentage = int(100.0 * double(done) / double(total));
 
     return QString("%1%").arg(percentage);
 }

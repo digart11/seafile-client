@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <QObject>
+#include <QJsonArray>
 #include <QMutex>
 
 #include <searpc-client.h>
@@ -69,6 +70,8 @@ public:
     int seafileSetConfigInt(const QString& key, int value);
 
     void getSyncStatus(LocalRepo &repo);
+    bool getPendingUpdates(const QString& repoId, QJsonArray* updates);
+    bool resolvePendingUpdate(const QString& repoId, const QString& relative, const QString& version);
     int getCloneTasks(std::vector<CloneTask> *tasks, bool includeProgress = true);
     int getCloneTasksCount(int *count);
 

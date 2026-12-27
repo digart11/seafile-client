@@ -16,6 +16,25 @@ QString getStringFromJson(const json_t *json, const char* key)
     return QString::fromUtf8(json_string_value(json_object_get(json, key)));
 }
 
+// Some API responses serialize byte counts as decimal strings. A missing,
+// negative, fractional or overflowing value must not turn into a zero byte file.
+qint64 eventFileSize(const json_t *json)
+{
+    const json_t *size = json_object_get(json, "size");
+    if (!size || json_is_null(size)) size = json_object_get(json, "file_size");
+    if (json_is_integer(size)) {
+        const auto bytes = json_integer_value(size);
+        return bytes < 0 ? -1 : bytes;
+    }
+    if (!json_is_string(size) || json_string_length(size) > 19) return -1;
+    const QByteArray decimal(json_string_value(size), int(json_string_length(size)));
+    for (char c : decimal)
+        if (c < '0' || c > '9') return -1;
+    bool valid = false;
+    const qint64 bytes = decimal.toLongLong(&valid);
+    return valid ? bytes : -1;
+}
+
 const char *kEventTypeRepoCreate = "repo-create";
 const char *kEventTypeRepoDelete = "repo-delete";
 
@@ -100,8 +119,7 @@ SeafEvent SeafEvent::fromJSONV2(const json_t *json, json_error_t */* error */)
     event.object_type = obj_type;
     // The standard endpoint may omit size. Never substitute current local size
     // for the historical size of a server event.
-    const json_t *size = json_object_get(json, "size");
-    if (json_is_integer(size) && json_integer_value(size) >= 0) event.file_size = json_integer_value(size);
+    if (obj_type == "file") event.file_size = eventFileSize(json);
     QString old_name = getStringFromJson(json, "old_name");
     QString old_path = getStringFromJson(json, "old_path");
     QString old_repo_name = getStringFromJson(json, "old_repo_name");

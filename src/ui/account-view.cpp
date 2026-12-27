@@ -5,7 +5,6 @@
 #include <QPainter>
 #include <QStringList>
 #include <QDesktopServices>
-#include <QMouseEvent>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QThreadPool>
@@ -21,7 +20,6 @@
 #include "account-settings-dialog.h"
 #include "rpc/rpc-client.h"
 #include "main-window.h"
-#include "init-vdrive-dialog.h"
 #include "auto-login-service.h"
 #include "avatar-service.h"
 #include "utils/paint-utils.h"
@@ -56,7 +54,6 @@ AccountView::AccountView(QWidget *parent)
 
     mAccountBtn->setCursor(Qt::PointingHandCursor);
     mAccountBtn->installEventFilter(this);
-    account_menu_->installEventFilter(this);
 
     connect(seafApplet->accountManager(), SIGNAL(requireAddAccount()),
             this, SLOT(showAddAccountDialog()));
@@ -77,16 +74,9 @@ AccountView::AccountView(QWidget *parent)
 void AccountView::showAddAccountDialog()
 {
     LoginDialog dialog(this);
-    // Show InitVirtualDriveDialog for the first account added
-    AccountManager *account_mgr = seafApplet->accountManager();
-    if (dialog.exec() == QDialog::Accepted
-        && account_mgr->accounts().size() == 1) {
-
-        InitVirtualDriveDialog dialog(account_mgr->currentAccount(), seafApplet->mainWindow());
-#if defined(Q_OS_WIN32)
-        dialog.exec();
-#endif
-    }
+    // AccountManager::accountAdded already opens the single setup flow.
+    // A second default-library wizard could create a library before review.
+    dialog.exec();
 }
 
 void AccountView::deleteAccount()
@@ -115,8 +105,9 @@ void AccountView::deleteAccount()
                                                           &error) < 0) {
 
             seafApplet->warningBox(
-                tr("Failed to unsync libraries of this account: %1").arg(error),
+                tr("Could not disconnect the libraries. The account was kept. %1").arg(error),
                 this);
+            return;
         }
 
         seafApplet->accountManager()->removeAccount(account);
@@ -188,10 +179,8 @@ void AccountView::onAccountChanged()
                 submenu->setIcon(QIcon(":/images/account-else.png"));
             }
 
-            QAction *submenu_action = submenu->menuAction();
-            submenu_action->setData(QVariant::fromValue(account));
-            connect(submenu_action, SIGNAL(triggered()), this, SLOT(onAccountItemClicked()));
-
+            // QMenu handles mouse and keyboard activation once. Opening the
+            // submenu must not switch accounts before the user chooses one.
             QAction *action = new QAction(tr("Choose"), submenu);
             action->setIcon(QIcon(":/images/account-checked.png"));
             action->setIconVisibleInMenu(true);
@@ -287,13 +276,6 @@ void AccountView::updateAvatar()
 
 bool AccountView::eventFilter(QObject *obj, QEvent *event)
 {
-    if (obj == account_menu_ && event->type() == QEvent::MouseButtonRelease) {
-        QMouseEvent *ev = (QMouseEvent*)event;
-        QAction *action = account_menu_->actionAt(ev->pos());
-        if (action) {
-            action->trigger();
-        }
-    }
     if (obj == mAccountBtn && event->type() == QEvent::Paint) {
         QRect rect(0, 0, AvatarService::kAvatarSize, AvatarService::kAvatarSize);
         QPainter painter(mAccountBtn);

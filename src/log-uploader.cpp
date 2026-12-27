@@ -16,11 +16,9 @@
 
 namespace {
 
-const char* kGetUploadFileLink = "http://192.168.1.113:8000/api/v2.1/upload-links/dcfa5dd6645e4f38b823/upload/";
 const QString getLogUploadLink()
 {
-    QString upload_link = qgetenv("SEAFILE_LOG_UPLOAD_LINK");
-    return !upload_link.isEmpty() ? upload_link : kGetUploadFileLink;
+    return qgetenv("SEAFILE_LOG_UPLOAD_LINK");
 }
 
 } // namespace
@@ -77,8 +75,9 @@ void LogDirUploader::onCanceled()
 void LogDirUploader::onCompressFinished(bool success, const QString& compressed_file_name)
 {
     compressed_file_name_ = compressed_file_name;
-    if (success) {
-        SeafileApiRequest * get_upload_link_req = new GetUploadFileLinkRequest(getLogUploadLink());
+    const QString upload_link = getLogUploadLink();
+    if (success && !upload_link.isEmpty()) {
+        SeafileApiRequest * get_upload_link_req = new GetUploadFileLinkRequest(upload_link);
         connect(get_upload_link_req, SIGNAL(success(const QString&)),
                 this, SLOT(onGetUploadLinkSuccess(const QString&)));
         connect(get_upload_link_req, SIGNAL(failed(const ApiError&)),

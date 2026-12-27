@@ -28,7 +28,8 @@
 #include "repo-service.h"
 #include "auto-login-service.h"
 #include "sync-error-service.h"
-#include "sync-errors-dialog.h"
+#include "tray-icon.h"
+#include "graphite-issue-info.h"
 
 #include "filebrowser/file-browser-manager.h"
 #include "filebrowser/file-browser-dialog.h"
@@ -88,8 +89,7 @@ static ServerRepo selected_repo_;
 // TODO save localrepo as well to avoid many copys
 
 RepoTreeView::RepoTreeView(QWidget *parent)
-    : QTreeView(parent),
-      sync_errors_dialog_(nullptr)
+    : QTreeView(parent)
 {
     header()->hide();
     createActions();
@@ -214,6 +214,7 @@ QMenu* RepoTreeView::prepareContextMenu(const RepoItem *item, bool dashboard)
     menu->addAction(view_on_web_action_);
     menu->addAction(open_in_filebrowser_action_);
     menu->addAction(show_detail_action_);
+    if (dashboard && local) menu->addAction(sync_now_action_);
 
     if (!dashboard && !item->repo().isSubfolder()) {
         menu->addSeparator();
@@ -267,7 +268,7 @@ QMenu* RepoTreeView::prepareContextMenu(const RepoItem *item, bool dashboard)
     }
     if (local) {
         advanced->addAction(toggle_auto_sync_action_);
-        advanced->addAction(sync_now_action_);
+        if (!dashboard) advanced->addAction(sync_now_action_);
         advanced->addAction(set_sync_interval_action_);
         advanced->addAction(unsync_action_);
         advanced->addAction(resync_action_);
@@ -337,17 +338,11 @@ void RepoTreeView::updateRepoActions()
         set_sync_interval_action_->setData(QVariant::fromValue(local_repo));
         set_sync_interval_action_->setEnabled(true);
 
-        int err_id = LastSyncError::instance()->getRepoSyncError(local_repo.id);
-        if (local_repo.sync_state == LocalRepo::SYNC_STATE_DONE && err_id >= 0) {
-            view_repo_sync_errors_action_->setData(QVariant::fromValue(local_repo));
-            view_repo_sync_errors_action_->setVisible(true);
-
-            discard_repo_sync_errors_action_->setData(QVariant::fromValue(local_repo));
-            discard_repo_sync_errors_action_->setVisible(true);
-        } else {
-            view_repo_sync_errors_action_->setVisible(false);
-            discard_repo_sync_errors_action_->setVisible(false);
-        }
+        const int warning = LastSyncError::instance()->getRepoSyncError(local_repo.id);
+        view_repo_sync_errors_action_->setVisible(warning >= 0 || local_repo.sync_state == LocalRepo::SYNC_STATE_ERROR || seafApplet->trayIcon()->hasReport(local_repo.id));
+        discard_repo_sync_errors_action_->setVisible(warning >= 0);
+        discard_repo_sync_errors_action_->setData(QVariant::fromValue(local_repo));
+        discard_repo_sync_errors_action_->setProperty("warningCode", warning);
 
         if (seafApplet->settingsManager()->autoSync()) {
             toggle_auto_sync_action_->setData(QVariant::fromValue(local_repo));
@@ -529,9 +524,9 @@ void RepoTreeView::createActions()
     view_repo_sync_errors_action_->setStatusTip(tr("Show sync errors"));
     connect(view_repo_sync_errors_action_, SIGNAL(triggered()), this, SLOT(viewRepoSyncErrors()));
 
-    discard_repo_sync_errors_action_ = new QAction(tr("Discard sync errors"));
+    discard_repo_sync_errors_action_ = new QAction(tr("Clear library warning"));
     discard_repo_sync_errors_action_->setIcon(QIcon(":/images/minus-gray.png"));
-    discard_repo_sync_errors_action_->setStatusTip(tr("Ignore sync errors from this library"));
+    discard_repo_sync_errors_action_->setStatusTip(tr("Clear the earlier warning for this library. Keep error history and files."));
     connect(discard_repo_sync_errors_action_, SIGNAL(triggered()), this, SLOT(discardRepoSyncErrors()));
 }
 
@@ -858,7 +853,7 @@ void RepoTreeView::cancelDownload()
 {
     QString error;
     if (seafApplet->rpcClient()->cancelCloneTask(selected_repo_.id, &error) < 0) {
-        seafApplet->warningBox(tr("Failed to cancel this task:\n\n %1").arg(error), this);
+        seafApplet->warningBox(tr("Could not cancel the download. Check the download tasks for its current status."), this);
     } else {
         seafApplet->messageBox(tr("The download has been canceled"), this);
     }
@@ -1146,8 +1141,36 @@ void RepoTreeView::uploadFileFinished(bool success)
             return;
         }
 
-        QString msg = tr("Failed to upload file: %1").arg(task->errorString());
-        seafApplet->warningBox(msg, this);
+        // FileNetworkTask::errorString() can contain the entire signed transfer URL.
+        const int status = task->httpErrorCode();
+        QString explanation;
+        if (status == 401)
+            explanation = tr("Your session expired. Sign in again before retrying.");
+        else if (status == 403)
+            explanation = GraphiteIssues::reason(SYNC_ERROR_ID_NO_WRITE_PERMISSION);
+        else if (status == 404 || status == 441)
+            explanation = tr("The destination is unavailable. Check the library and folder on the server.");
+        else if (status == 413 || status == 442)
+            explanation = tr("The file exceeds the server's upload size limit.");
+        else if (status == 443)
+            explanation = GraphiteIssues::reason(SYNC_ERROR_ID_QUOTA_FULL);
+        else if (status == 447)
+            explanation = GraphiteIssues::reason(SYNC_ERROR_ID_TOO_MANY_FILES);
+        else if (task->error() == FileNetworkTask::FileIOError)
+            explanation = tr("Check that the local file is still present and readable.");
+        else
+            explanation = tr("Check your connection and write access to the destination before retrying.");
+
+        const QString file = QFileInfo(GraphiteIssues::safeLabel(task->localFilePath())).fileName();
+        QMessageBox box(this);
+        box.setTextFormat(Qt::PlainText);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(tr("Upload failed"));
+        box.setText(file.isEmpty() ? tr("The upload failed.") : tr("Could not upload “%1”.").arg(file));
+        box.setInformativeText(explanation);
+        if (status > 0)
+            box.setDetailedText(tr("HTTP status: %1").arg(status));
+        box.exec();
     }
 }
 
@@ -1198,24 +1221,16 @@ void RepoTreeView::setRepoSyncInterval()
 
 void RepoTreeView::viewRepoSyncErrors()
 {
-    LocalRepo local_repo = qvariant_cast<LocalRepo>(set_sync_interval_action_->data());
-
-    if (sync_errors_dialog_ == nullptr) {
-        sync_errors_dialog_ = new SyncErrorsDialog();
-    }
-
-    sync_errors_dialog_->updateErrors();
-    sync_errors_dialog_->show();
-    sync_errors_dialog_->raise();
-    sync_errors_dialog_->activateWindow();
-
+    seafApplet->trayIcon()->showIssues();
     updateRepoActions();
 }
 
 void RepoTreeView::discardRepoSyncErrors()
 {
-    LocalRepo local_repo = qvariant_cast<LocalRepo>(set_sync_interval_action_->data());
-
-    LastSyncError::instance()->cleanRepoSyncErrors(local_repo.id);
+    const auto localRepo = qvariant_cast<LocalRepo>(discard_repo_sync_errors_action_->data());
+    const int warning = discard_repo_sync_errors_action_->property("warningCode").toInt();
+    if (localRepo.isValid() && warning >= 0 && LastSyncError::instance()->getRepoSyncError(localRepo.id) == warning)
+        LastSyncError::instance()->cleanRepoSyncErrors(localRepo.id);
+    viewport()->update();
     updateRepoActions();
 }

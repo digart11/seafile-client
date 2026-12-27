@@ -667,40 +667,50 @@ bool SeafileApplet::detailedYesOrNoBox(const QString& msg, const QString& detail
     return msgBox.exec() == QMessageBox::Yes;
 }
 
-bool SeafileApplet::deletingConfirmationBox(const QString& text, const QString& info)
+SeafileApplet::DeletionDecision SeafileApplet::deletingConfirmationBox(
+    const QString& text, const QString& info)
 {
     QMessageBox box(main_win_);
-
+    box.setWindowTitle(tr("Review bulk deletion"));
+    box.setTextFormat(Qt::PlainText);
     box.setText(text);
     box.setInformativeText(info);
-    box.setIcon(QMessageBox::Question);
-
-    // Disable the close button
-    box.setWindowFlags((box.windowFlags() & ~Qt::WindowCloseButtonHint) | Qt::CustomizeWindowHint);
-
-    auto yesButton = box.addButton(tr("Yes"), QMessageBox::YesRole);
-    auto noButton = box.addButton(tr("No"), QMessageBox::NoRole);
-    auto settingsButton = box.addButton(tr("Settings"), QMessageBox::NoRole);
-    box.setDefaultButton(noButton);
-
-    box.setFocusPolicy(Qt::ClickFocus);
+    box.setIcon(QMessageBox::Warning);
+    auto propagate = box.addButton(tr("Delete on server"), QMessageBox::DestructiveRole);
+    auto rebuild = box.addButton(tr("Resync library"), QMessageBox::ActionRole);
+    auto settings = box.addButton(tr("Settings"), QMessageBox::ActionRole);
+    auto later = box.addButton(tr("Decide later"), QMessageBox::RejectRole);
+    box.setDefaultButton(later);
+    box.setEscapeButton(later);
     box.exec();
 
-    if (box.clickedButton() == yesButton) {
-        return true;
-    } else if (box.clickedButton() == noButton) {
-        return false;
-    } else if (box.clickedButton() == settingsButton) {
+    if (box.clickedButton() == settings) {
         settings_dialog_->setCurrentTab(1);
-
         settings_dialog_->show();
         settings_dialog_->raise();
         settings_dialog_->activateWindow();
-
-        return false;
     }
+    if (box.clickedButton() != propagate && box.clickedButton() != rebuild)
+        return DeletionDecision::Later;
 
-    return false;
+    const bool remove = box.clickedButton() == propagate;
+    QMessageBox confirm(main_win_);
+    confirm.setWindowTitle(tr("Confirm synchronization change"));
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setText(text);
+    confirm.setInformativeText(remove ?
+        tr("Apply the pending deletions to the server and other synced devices?") :
+        tr("Rebuild the sync link from the server? Preserve a backup of any unsynced local changes first."));
+    confirm.setIcon(QMessageBox::Warning);
+    auto proceed = confirm.addButton(remove ? tr("Apply deletions") : tr("Rebuild sync link"),
+                                     QMessageBox::DestructiveRole);
+    auto cancel = confirm.addButton(QMessageBox::Cancel);
+    confirm.setDefaultButton(cancel);
+    confirm.setEscapeButton(cancel);
+    confirm.exec();
+    if (confirm.clickedButton() != proceed)
+        return DeletionDecision::Later;
+    return remove ? DeletionDecision::Propagate : DeletionDecision::Resync;
 }
 
 /**

@@ -27,10 +27,6 @@ inline QByteArray encode(const QString& text)
     for (QChar c : text) stream << quint16(c.unicode());
     return bytes;
 }
-inline QString installedIconPath()
-{
-    return QDir::toNativeSeparators(QDir(QCoreApplication::applicationDirPath()).filePath("sea.ico"));
-}
 inline QByteArray iconIni(const QByteArray& old, const QString& installed)
 {
     if (!QDir::isAbsolutePath(installed) || installed.contains('\r') || installed.contains('\n')) return {};
@@ -149,20 +145,50 @@ inline bool attributes(const QString& path, DWORD required, bool *changed, QStri
     *changed = true;
     return true;
 }
-inline bool installedIconWorks(QString *error)
+inline QString assetPath(const QString& name)
 {
-    const QString iconPath = installedIconPath();
-    // Deployment supplies this single file beside the executable. Runtime never
-    // copies icons into a library (or silently writes the installation folder).
-    QByteArray icon; bool exists;
-    if (!read(iconPath, &icon, &exists, error)) return false;
-    if (!exists || !validIcon(icon)) return fail(error, "The installed sea.ico is missing or corrupt; the previous customization was preserved.");
+    return QDir::toNativeSeparators(QDir(QCoreApplication::applicationDirPath()).filePath(name));
+}
+
+inline bool usableIcon(const QString& path, QByteArray *revision)
+{
+    QByteArray icon;
+    bool exists = false;
+    if (!read(path, &icon, &exists, nullptr) || !exists || !validIcon(icon)) return false;
     HICON extracted = nullptr;
-    if (ExtractIconExW(reinterpret_cast<LPCWSTR>(iconPath.utf16()), 0, &extracted, nullptr, 1) != 1 || !extracted)
-        return fail(error, "Windows cannot load the installed sea.ico; the previous customization was preserved.");
-    DestroyIcon(extracted);
+    const UINT count = ExtractIconExW(reinterpret_cast<LPCWSTR>(path.utf16()), 0, &extracted, nullptr, 1);
+    const bool valid = count == 1 && extracted;
+    if (extracted) DestroyIcon(extracted);
+    if (valid && revision) *revision = QCryptographicHash::hash(icon, QCryptographicHash::Sha256);
+    return valid;
+}
+
+inline QString installedIconPath(QByteArray *revision = nullptr)
+{
+    const QString preferred = assetPath("library-folder.ico");
+    return usableIcon(preferred,revision) ? preferred : assetPath("sea.ico");
+}
+
+inline bool installedIconWorks(QString *error, QString *resolved = nullptr, QByteArray *revision = nullptr)
+{
+    const QString path = installedIconPath(revision);
+    if (path == assetPath("sea.ico") && !usableIcon(path,revision))
+        return fail(error, "No usable installed library icon. Existing customization was preserved.");
+    if (resolved) *resolved = path;
     return true;
 }
+
+// Retries are evaluated only on successful snapshots of registered worktrees.
+// A disappearing target loses its pending state, and a new link gets a fresh budget.
+using Retry = QPair<int, QDeadlineTimer>;
+inline bool scheduleRetry(Retry& state)
+{
+    constexpr int delays[] = {2000, 10000, 30000};
+    if (state.first >= 3) return false;
+    state.second = QDeadlineTimer(delays[state.first++]);
+    return true;
+}
+
 inline bool applyNativeIcon(const QString& root, const QString& iconPath,
                             bool *changed, QString *error)
 {
@@ -189,22 +215,34 @@ inline bool applyNativeIcon(const QString& root, const QString& iconPath,
     if (FAILED(hr))
         return fail(error, "Windows could not apply the library folder icon.");
 
-    SHChangeNotify(SHCNE_UPDATEITEM,
-                   SHCNF_PATHW | SHCNF_FLUSH,
-                   folder, nullptr);
     return true;
 }
 
 inline bool apply(const QString& root, QSettings& settings,
-                  const QString& key, const QString& lockPath, bool *changed, QString *error)
+                  const QString& key, const QString& lockPath, bool *changed, QString *error,
+                  bool *preserved = nullptr)
 {
     *changed = false;
-    const QString iconPath = installedIconPath();
-    if (!installedIconWorks(error)) return false;
+    if (preserved) *preserved = false;
+    const auto preserve = [&](const QString& why) {
+        if (preserved) *preserved = true;
+        return fail(error, why);
+    };
+    const QString native = QDir::toNativeSeparators(root);
+    const DWORD rootAttrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(native.utf16()));
+    if (rootAttrs == INVALID_FILE_ATTRIBUTES) return fail(error, "Library root unavailable.");
+    if (!(rootAttrs & FILE_ATTRIBUTE_DIRECTORY) || (rootAttrs & FILE_ATTRIBUTE_REPARSE_POINT) || QDir(root).isRoot())
+        return preserve("Unsupported library root. Existing customization was preserved.");
+    QString iconPath;
+    QByteArray revision;
+    if (!installedIconWorks(error, &iconPath, &revision)) return false;
     QLockFile lock(lockPath);
     if (!lock.tryLock(0)) return fail(error, "Another library icon update is in progress.");
     settings.sync();
     if (settings.status() != QSettings::NoError) return fail(error, "Cannot access icon recovery settings.");
+    // An icon explicitly selected through Cloud folder settings takes priority.
+    if (!settings.value(key + "customSource").toString().isEmpty())
+        return preserve("User-selected folder icon was preserved.");
     const QString iniPath = QDir::toNativeSeparators(QDir(root).filePath("desktop.ini"));
     QByteArray ini; bool hasIni;
     if (!read(iniPath, &ini, &hasIni, error)) return false;
@@ -224,17 +262,28 @@ inline bool apply(const QString& root, QSettings& settings,
     if (!pending.isEmpty()) {
         const QByteArray old = pending.value("oldIni").toByteArray(), next = pending.value("newIni").toByteArray();
         if (next.isEmpty() || (hasIni ? (ini != old && ini != next) : pending.value("hadIni").toBool()))
-            return fail(error, "desktop.ini changed outside Seafile; recovery stopped without overwriting it.");
+            return preserve("desktop.ini changed outside Seafile; recovery stopped without overwriting it.");
         remember(old); remember(next);
     }
     if (hasIni && !previous.contains(QVariant(ini)))
-        return fail(error, "An unrelated or modified desktop.ini was preserved.");
+        return preserve("An unrelated or modified desktop.ini was preserved.");
     const QByteArray nextIni = iconIni(ini, iconPath);
-    if (nextIni.isEmpty()) return fail(error, "Managed desktop.ini has an unsupported format; it was preserved.");
+    if (nextIni.isEmpty()) return preserve("Managed desktop.ini has an unsupported format; it was preserved.");
     if (pending.isEmpty() && oldPending.isEmpty() && hasIni && ini == nextIni &&
         settings.value(key + "iniBytes").toByteArray() == ini && settings.value(key + "iconPath").toString() == iconPath)
-        return attributes(iniPath, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, changed, error) &&
-            attributes(root, FILE_ATTRIBUTE_READONLY, changed, error);
+    {
+        if (!attributes(iniPath, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, changed, error) ||
+            !attributes(root, FILE_ATTRIBUTE_READONLY, changed, error)) return false;
+        // A future installer may replace the placeholder without changing its path.
+        // Notify only once for that revision, without rewriting desktop.ini.
+        if (settings.value(key + "libraryIconRevision").toByteArray() != revision) {
+            settings.setValue(key + "libraryIconRevision", revision);
+            settings.sync();
+            if (settings.status() != QSettings::NoError) return fail(error, "Cannot record library icon revision.");
+            *changed = true;
+        }
+        return true;
+    }
     pending = {{"oldIni", ini}, {"hadIni", hasIni}, {"newIni", nextIni}};
     remember(ini);
     settings.setValue(key + "libraryInstalledPending", pending);
@@ -252,20 +301,24 @@ inline bool apply(const QString& root, QSettings& settings,
     }
     if (!attributes(iniPath, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, changed, error) ||
         !attributes(root, FILE_ATTRIBUTE_READONLY, changed, error)) return false;
-    // Let Windows apply the already validated, app-owned customization.
-    // Long paths retain the filesystem-based implementation.
+    // Explorer can cache a previous INI value after atomic replacement.
+    // Recheck ownership before asking the shell to refresh its cached path.
     if (root.length() < MAX_PATH && iconPath.length() < MAX_PATH) {
-        if (!applyNativeIcon(root, iconPath, changed, error))
-            return false;
+        QByteArray published;
+        bool exists = false;
+        if (!read(iniPath, &published, &exists, error)) return false;
+        if (!exists || published != nextIni) return preserve("External desktop.ini changes were preserved.");
+        if (!applyNativeIcon(root, iconPath, changed, error)) return false;
     }
-
     QByteArray actualIni;
     bool actualExists;
     if (!read(iniPath, &actualIni, &actualExists, error) || !actualExists)
         return fail(error, "Cannot verify applied library icon metadata.");
+    if (actualIni != nextIni) return preserve("External desktop.ini changes were preserved.");
 
     settings.setValue(key + "iniBytes", actualIni);
     settings.setValue(key + "iconPath", iconPath);
+    settings.setValue(key + "libraryIconRevision", revision);
     settings.remove(key + "libraryPending");
     settings.remove(key + "libraryInstalledPending");
     settings.sync();

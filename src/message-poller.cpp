@@ -1,4 +1,6 @@
 #include <QTimer>
+#include <QScopedValueRollback>
+#include "notification-drain.h"
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -14,6 +16,7 @@
 #include "rpc/rpc-client.h"
 #include "rpc/sync-error.h"
 #include "ui/tray-icon.h"
+#include "ui/graphite-issue-info.h"
 #include "sync-error-service.h"
 #ifdef Q_OS_WIN
 #include "ext-handler.h"
@@ -25,12 +28,6 @@
 #else
 #include <seafile/seafile-error.h>
 #endif
-
-namespace {
-
-const int kCheckNotificationIntervalMSecs = 1000;
-
-} // namespace
 
 struct SyncNotification {
     QString type;
@@ -56,7 +53,7 @@ MessagePoller::~MessagePoller()
 void MessagePoller::start()
 {
     rpc_client_->tryConnectDaemon();
-    check_notification_timer_->start(kCheckNotificationIntervalMSecs);
+    check_notification_timer_->start(NotificationDrain::idleMs);
     connect(seafApplet->daemonManager(), SIGNAL(daemonDead()), this, SLOT(onDaemonDead()));
     connect(seafApplet->daemonManager(), SIGNAL(daemonRestarted()), this, SLOT(onDaemonRestarted()));
 }
@@ -65,29 +62,48 @@ void MessagePoller::onDaemonDead()
 {
     qDebug("pausing message poller when daemon is dead");
     check_notification_timer_->stop();
+    ++daemon_generation_;
+    reminders_.clear();
 }
 
 void MessagePoller::onDaemonRestarted()
 {
     qDebug("reviving message poller when daemon is restarted");
+    ++daemon_generation_;
+    reminders_.clear();
     if (rpc_client_) {
         delete rpc_client_;
     }
     rpc_client_ = new SeafileRpcClient();
     rpc_client_->tryConnectDaemon();
-    check_notification_timer_->start(kCheckNotificationIntervalMSecs);
+    check_notification_timer_->start(NotificationDrain::idleMs);
 }
 
 void MessagePoller::checkNotification()
 {
-    json_t *ret;
-    if (!rpc_client_->getSyncNotification(&ret)) {
+    // A modal bulk-deletion prompt can run a nested event loop.
+    if (draining_ || !check_notification_timer_->isActive())
         return;
-    }
-    SyncNotification notification = SyncNotification::fromJson(ret);
-    json_decref(ret);
-
-    processNotification(notification);
+    QScopedValueRollback<bool> guard(draining_, true);
+    const auto generation = daemon_generation_;
+    const int interval = NotificationDrain::nextInterval([this, generation] {
+        if (daemon_generation_ != generation || !check_notification_timer_->isActive())
+            return false;
+        if (!reminders_.isEmpty()) {
+            processNotification({QStringLiteral("sync.del_confirmation"), reminders_.dequeue()});
+            return true;
+        }
+        json_t *ret = nullptr;
+        if (!rpc_client_->getSyncNotification(&ret))
+            return false;
+        const SyncNotification notification = SyncNotification::fromJson(ret);
+        json_decref(ret);
+        processNotification(notification);
+        return true;
+    });
+    if (daemon_generation_ == generation && check_notification_timer_->isActive()
+        && check_notification_timer_->interval() != interval)
+        check_notification_timer_->setInterval(interval);
 }
 
 SyncNotification SyncNotification::fromJson(const json_t *root)
@@ -124,30 +140,36 @@ void MessagePoller::processNotification(const SyncNotification& notification)
             return;
         }
 
-        const QString title = tr("\"%1\" is synchronized").arg(slist.at(0));
+        // A completed task and outstanding file reports can coexist.
+        const auto name=GraphiteIssues::safeLabel(slist.at(0));
+        const QString title=name.isEmpty()?tr("Sync activity"):tr("Sync activity · %1").arg(name);
         QString repo_id = slist.at(1).trimmed();
         QString commit_id = slist.at(2).trimmed();
         QString previous_commit_id = slist.at(3).trimmed();
         QString desc = slist.at(4).trimmed();
+        emit syncCompleted(repo_id, commit_id);
 
 #ifdef Q_OS_WIN
         SeafileExtensionHandler::instance()->notifySelectiveRepoChanged(repo_id);
 #endif
-        seafApplet->trayIcon()->showMessage(title, translateCommitDesc(desc), repo_id, commit_id, previous_commit_id,
+        const auto detail=GraphiteIssues::safeLabel(translateCommitDesc(desc));
+        seafApplet->trayIcon()->showMessage(title,detail.isEmpty()?tr("Open the activity history for details."):detail, repo_id, commit_id, previous_commit_id,
             QSystemTrayIcon::Information, false, SettingsManager::NotificationCompletion);
 
     } else if (type == "sync.error") {
-        json_error_t error;
-        json_t *object = json_loads(toCStr(content), 0, &error);
-        if (!object) {
-            qWarning("Failed to parse json: %s", error.text);
+        // Parsing errors can include part of a URL or credential in their
+        // diagnostic text. Never log or forward the original payload.
+        const QJsonDocument object = QJsonDocument::fromJson(content.toUtf8());
+        const int err_id = object["err_id"].toInt(-1);
+        if (!object.isObject() || err_id < 0 || err_id >= N_SYNC_ERROR_ID) {
+            qWarning("Malformed sync error notification");
             return;
         }
+        if (err_id == SYNC_ERROR_ID_NO_ERROR) return;
 
-        QString repo_id = QString::fromUtf8(json_string_value(json_object_get(object, "repo_id")));
-        QString title = QString::fromUtf8(json_string_value(json_object_get(object, "repo_name")));
-        QString path = QString::fromUtf8(json_string_value(json_object_get(object, "path")));
-        int err_id = json_integer_value(json_object_get(object, "err_id"));
+        const QString repo_id = object["repo_id"].toString();
+        const QString library = GraphiteIssues::safeLabel(object["repo_name"].toString());
+        const QString path = GraphiteIssues::pathText(object["path"].toString(),repo_id);
 
 #ifdef Q_OS_WIN
         SeafileExtensionHandler::instance()->notifySelectiveRepoChanged(repo_id);
@@ -169,76 +191,30 @@ void MessagePoller::processNotification(const SyncNotification& notification)
             break;
         }
 
-        QString msg;
-        switch (err_id) {
-        case SYNC_ERROR_ID_FILE_LOCKED_BY_APP:
-            msg = tr("Failed to sync file %1\nFile is locked by other application. This file will be updated when you close the application.").arg(path);
-            break;
-        case SYNC_ERROR_ID_FOLDER_LOCKED_BY_APP:
-            msg = tr("Failed to sync folder %1\nSome file in this folder is locked by other application. This folder will be updated when you close the application.").arg(path);
-            break;
-        case SYNC_ERROR_ID_FILE_LOCKED:
-            msg = tr("Failed to sync file %1\nFile is locked by another user. Update to this file is not uploaded.").arg(path);
-            break;
-        case SYNC_ERROR_ID_INVALID_PATH:
-            msg = tr("Failed to sync %1\nFile path contains invalid characters. It is not synced to this computer.").arg(path);
-            break;
-        case SYNC_ERROR_ID_INDEX_ERROR:
-            msg = tr("Failed to index file %1\nPlease check file permission and disk space.").arg(path);
-            break;
-        case SYNC_ERROR_ID_PATH_END_SPACE_PERIOD:
-            msg = tr("Failed to sync %1\nFile path is ended with space or period and cannot be created on Windows.").arg(path);
-            break;
-        case SYNC_ERROR_ID_PATH_INVALID_CHARACTER:
-            msg = tr("Failed to sync %1\nFile path contains invalid characters. It is not synced to this computer.").arg(path);
-            break;
-        case SYNC_ERROR_ID_FOLDER_PERM_DENIED:
-            msg = tr("Update to file %1 is denied by folder permission setting.").arg(path);
-            break;
-        case SYNC_ERROR_ID_PERM_NOT_SYNCABLE:
-            msg = tr("Syncing is denied by cloud-only permission settings %1.").arg(path);
-            break;
-        case SYNC_ERROR_ID_UPDATE_TO_READ_ONLY_REPO:
-            msg = tr("Updates in read-only library %1 will not be uploaded.").arg(path);
-            break;
-        case SYNC_ERROR_ID_CONFLICT:
-            msg = tr("Concurrent updates to file. File %1 is saved as conflict file").arg(path);
-            break;
-        case SYNC_ERROR_ID_REMOVE_UNCOMMITTED_FOLDER:
-            msg = tr("Folder %1 is moved to seafile-recycle-bin folder since it contains not-yet uploaded files.").arg(path);
-            break;
-#if !defined(Q_OS_WIN32)
-        case SYNC_ERROR_ID_INVALID_PATH_ON_WINDOWS:
-            msg = tr("The file path %1 contains symbols that are not supported by the Windows system.").arg(path);
-            break;
-#endif
-        case SYNC_ERROR_ID_LIBRARY_TOO_LARGE:
-            msg = tr("Library cannot be synced since it has too many files.");
-            break;
-        case SYNC_ERROR_ID_DEL_CONFIRMATION_PENDING:
-            msg = tr("Waiting for confirmation to delete files");
-            break;
-        case SYNC_ERROR_ID_TOO_MANY_FILES:
-            msg = tr("Files cannot be uploaded to this library due to file number limit settings.");
-            break;
-        case SYNC_ERROR_ID_CHECKOUT_FILE:
-            msg = tr("Failed to download file %1. Please check disk space or folder permissions").arg(path);
-            break;
-        case SYNC_ERROR_ID_CASE_CONFLICT:
-            msg = tr("Path has character case conflict with existing file or folder. Will not be downloaded");
-            break;
-        default:
-            qWarning("Unknown sync error id %d", err_id);
-            json_decref(object);
-            return;
+        const bool pending = err_id == SYNC_ERROR_ID_DEL_CONFIRMATION_PENDING;
+        const bool conflict = GraphiteIssues::isConflict(err_id);
+        const QString category = pending ? tr("Deletion pending") : GraphiteIssues::category(err_id);
+        const QString title = library.isEmpty() ? category : category + " · " + library;
+        // Only code-derived explanations enter history. Keep the reported
+        // path separate so it can be absent and never becomes part of a reason.
+        QString message = pending ? tr("Waiting for confirmation to delete files")
+                                  : GraphiteIssues::reason(err_id);
+        if (!pending) {
+            const QString next = GraphiteIssues::guidance(err_id);
+            if (!next.isEmpty()) message += "\n" + next;
+            const QString code = tr("Sync error %1").arg(err_id);
+            seafApplet->trayIcon()->rememberReport(err_id,repo_id,library,path);
+            emit syncProblem(repo_id, path, message + "\n" + code, conflict);
         }
 
-        seafApplet->trayIcon()->showMessage(title, msg, repo_id,
-            QString(""), QString(""), QSystemTrayIcon::Information, true,
-            err_id == SYNC_ERROR_ID_CONFLICT || err_id == SYNC_ERROR_ID_CASE_CONFLICT
-                ? SettingsManager::NotificationConflict : SettingsManager::NotificationSyncError);
-
-        json_decref(object);
+        // Windows may truncate a long toast. Preserve the basename and leave
+        // room for the explanation. History retains the complete safe path.
+        QString display = path;
+        if (display.size() > 90) display = QStringLiteral("…") + display.right(89);
+        if (!display.isEmpty()) display += "\n";
+        seafApplet->trayIcon()->showMessage(title, display + message, repo_id,
+            QString(), QString(), QSystemTrayIcon::Information, true,
+            conflict ? SettingsManager::NotificationConflict : SettingsManager::NotificationSyncError);
 
     } else if (type == "repo.remove") {
         /* format : <repo_name> */
@@ -257,21 +233,30 @@ void MessagePoller::processNotification(const SyncNotification& notification)
             return;
         }
 
-        QString text;
-        QRegularExpression re("Deleted \"(.+)\" and (.+) more files.");
-        auto match = re.match(doc["delete_files"].toString().trimmed());
-        if (match.hasMatch()) {
-            text = tr("Deleted \"%1\" and %2 more files.")
-                      .arg(match.captured(1)).arg(match.captured(2));
+        const auto id = doc["confirmation_id"].toString();
+        const auto library = doc["repo_name"].toString();
+        const auto detail = doc["delete_files"].toString();
+        if (id.isEmpty() || library.isEmpty() || detail.isEmpty()) {
+            seafApplet->warningBox(tr("An incomplete deletion request was blocked. Check the sync errors before continuing."));
+            return;
         }
-
-        QString info = tr("Do you want to delete files in library \"%1\" ?")
-                          .arg(doc["repo_name"].toString().trimmed());
-
-        if (seafApplet->deletingConfirmationBox(text, info)) {
-            rpc_client_->addDelConfirmation(doc["confirmation_id"].toString(), false);
-        } else {
-            rpc_client_->addDelConfirmation(doc["confirmation_id"].toString(), true);
+        const auto generation = daemon_generation_;
+        const auto decision = seafApplet->deletingConfirmationBox(
+            tr("Pending local deletions in %1\n%2").arg(library, detail),
+            tr("Deleting on the server also affects other synced devices. Resync rebuilds the library link. "
+               "Choose Decide later to leave the changes pending and review them again in five minutes."));
+        if (daemon_generation_ != generation)
+            return;
+        if (decision != SeafileApplet::DeletionDecision::Later) {
+            if (rpc_client_->addDelConfirmation(id, decision == SeafileApplet::DeletionDecision::Resync))
+                return;
+            seafApplet->warningBox(tr("Could not confirm the change with the sync service. Check the library status."));
         }
+        // No daemon response means the deletion stays blocked. Reminders are
+        // process-local and must never approve a decision on a new connection.
+        QTimer::singleShot(5 * 60 * 1000, this, [this, generation, content] {
+            if (daemon_generation_ == generation)
+                reminders_.enqueue(content);
+        });
     }
 }

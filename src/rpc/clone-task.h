@@ -14,17 +14,17 @@ public:
     QString state;
     QString rt_state;
     QString error_str;
-    int error_code;
+    int error_code = 0;
 
     QString state_str;
-    qint64 block_done;
-    qint64 block_total;
+    qint64 block_done = 0;
+    qint64 block_total = 0;
 
-    int fs_objects_done;
-    int fs_objects_total;
+    int fs_objects_done = 0;
+    int fs_objects_total = 0;
 
-    int checkout_done;
-    int checkout_total;
+    int checkout_done = 0;
+    int checkout_total = 0;
 
     static CloneTask fromGObject(_GObject *obj);
 

@@ -4,6 +4,7 @@
 
 #if defined(_MSC_VER)
 #include <windows.h>
+#include <io.h>
 #endif
 
 #include "log.h"
@@ -129,9 +130,10 @@ applet_log_init (const char *ccnet_dir)
 
 #if defined(_MSC_VER)
     // Avoid having the seafile daemon inherit the log file handle, which prevents file handle being opened by seafile daamon when gui rotates the log.
-    intptr_t fd = _fileno(logfp);
+    int fd = _fileno(logfp);
     HANDLE h = (HANDLE)_get_osfhandle(fd);
-    SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+    if (h != INVALID_HANDLE_VALUE)
+        SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
 #endif
 
     g_log_set_handler (NULL, G_LOG_LEVEL_MASK | G_LOG_FLAG_FATAL

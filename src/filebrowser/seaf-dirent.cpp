@@ -27,6 +27,8 @@ SeafDirent SeafDirent::fromJSON(const json_t *root, json_error_t */* error */)
     QString type = json.getString("type");
     if (type == "file") {
         dirent.type = FILE;
+        const auto *rawSize = json_object_get(root,"size");
+        dirent.size_reported = json_is_integer(rawSize) && json_integer_value(rawSize)>=0;
         dirent.size = json.getLong("size");
     } else {
         dirent.type = DIR;

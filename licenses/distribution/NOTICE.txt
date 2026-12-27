@@ -1,0 +1,26 @@
+Seafile digART Edition
+Based on Seafile Client 9.0.22
+
+Original software developed by Seafile Ltd. and upstream contributors.
+Independent modifications by digART, 2026.
+
+Upstream projects:
+
+https://github.com/haiwen/seafile-client
+https://github.com/haiwen/seafile
+https://github.com/haiwen/seafile-shell-ext
+https://github.com/haiwen/libsearpc
+
+Component licenses:
+
+Desktop client: Apache License 2.0
+Native daemon: GPLv2 with OpenSSL exception
+Windows shell extension: Apache License 2.0
+libsearpc: Apache License 2.0
+
+See LICENSE and the licenses directory.
+
+Third-party components retain their respective copyright notices
+and license terms.
+
+This is an independent, unofficial modification of Seafile.

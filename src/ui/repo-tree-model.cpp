@@ -25,6 +25,14 @@
 
 namespace {
 
+// A library can appear in Recent, Synced and its own category at once.
+// Share a snapshot only within one visible refresh. Even a missing local
+// repository has one consistent status across all its rows for that tick.
+struct LocalRefresh {
+    QHash<QString, LocalRepo> repos;
+    QHash<QString, CloneTask> clones;
+};
+
 const int kRefreshLocalReposInterval = 1000;
 const int kMaxRecentUpdatedRepos = 10;
 const int kIndexOfVirtualReposCategory = 2;
@@ -434,7 +442,10 @@ void RepoTreeModel::refreshLocalRepos()
     std::vector<CloneTask> tasks;
     seafApplet->rpcClient()->getCloneTasks(&tasks);
 
-    forEachRepoItem(&RepoTreeModel::refreshRepoItem, (void*) &tasks);
+    LocalRefresh refresh;
+    for (const auto &task : tasks)
+        refresh.clones.insert(task.repo_id, task);
+    forEachRepoItem(&RepoTreeModel::refreshRepoItem, &refresh);
 }
 
 void RepoTreeModel::refreshRepoItem(RepoItem *item, void *data)
@@ -451,33 +462,32 @@ void RepoTreeModel::refreshRepoItem(RepoItem *item, void *data)
         return;
     }
 
-    LocalRepo local_repo;
-    seafApplet->rpcClient()->getLocalRepo(item->repo().id, &local_repo);
-    if (local_repo != item->localRepo()) {
-        // if (local_repo.isValid()) {
-        //     printf("local repo of %s changed\n", local_repo.name.toUtf8().data());
-        // }
-        item->setLocalRepo(local_repo);
-        QModelIndex index = indexFromItem(item);
-        emit dataChanged(index,index);
-        emit repoStatusChanged(index);
-        // printf("repo %s is changed\n", toCStr(item->repo().name));
+    auto &refresh = *static_cast<LocalRefresh *>(data);
+    const QString id = item->repo().id;
+    auto found = refresh.repos.find(id);
+    if (found == refresh.repos.end()) {
+        LocalRepo repo;
+        seafApplet->rpcClient()->getLocalRepo(id, &repo);
+        found = refresh.repos.insert(id, repo);
     }
+    const LocalRepo &local = found.value();
+    const bool localChanged = local != item->localRepo();
+    if (localChanged)
+        item->setLocalRepo(local);
 
-    item->setCloneTask();
+    const auto task = refresh.clones.constFind(id);
+    const bool hasTask = !local.isValid() && task != refresh.clones.constEnd();
+    const bool hadTask = item->cloneTask().isValid();
+    if (hasTask)
+        item->setCloneTask(task.value());
+    else if (hadTask)
+        item->setCloneTask();
 
-    CloneTask clone_task;
-    std::vector<CloneTask>* tasks = (std::vector<CloneTask>*)data;
-    if (!local_repo.isValid()) {
-        for (size_t i=0; i < tasks->size(); ++i) {
-            clone_task = tasks->at(i);
-            if (clone_task.repo_id == item->repo().id) {
-                item->setCloneTask(clone_task);
-                QModelIndex index = indexFromItem(item);
-                emit dataChanged(index, index);
-                emit repoStatusChanged(index);
-            }
-        }
+    // Publish a coherent row, including removal of a finished clone.
+    if (localChanged || hasTask || hadTask) {
+        const QModelIndex index = indexFromItem(item);
+        emit dataChanged(index, index);
+        emit repoStatusChanged(index);
     }
 }
 

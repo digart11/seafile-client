@@ -1,0 +1,582 @@
+Third-party components identified in Qt 6.8.3 source metadata. See the matching module notice files for full terms.
+
+Text Codecs: Big5, Big5-HKSCS — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 2000  Ming-Che Chuang
+Copyright (C) 2001, 2002  James Su, Turbolinux Inc.
+Copyright (C) 2002  WU Yi, HancomLinux Inc.
+Copyright (C) 2001, 2002  Anthony Fok, ThizLinux Laboratory Ltd.
+LICENSE.QBIG5CODEC.txt
+
+Text Codec: EUC-JP — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 1999 Serika Kurusugawa.
+LICENSE.QEUCJPCODEC.txt
+
+Text Codec: EUC-KR — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 1999-2000 Mizi Research Inc.
+LICENSE.QEUCKRCODEC.txt
+
+Text Codec: ISO 2022-JP (JIS) — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 1999 Serika Kurusugawa.
+LICENSE.QJISCODEC.txt
+
+Text Codec: Shift-JIS — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 1999 Serika Kurusugawa.
+LICENSE.QSJISCODEC.txt
+
+Text Codec: TSCII — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 2000 Hans Petter Bieker.
+LICENSE.QTSCIICODEC.txt
+
+Text Codec: GBK — qt5compat-everywhere-src-6.8.3/src/core5/codecs/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 2000 TurboLinux, Inc.  Written by Justin Yu and Sean Chen.
+Copyright (C) 2001, 2002 Turbolinux, Inc.  Written by James Su.
+Copyright (C) 2001, 2002 ThizLinux Laboratory Ltd.  Written by Anthony Fok.
+LICENSE.QBKCODEC.txt
+
+D3D12 Memory Allocator — qtbase-everywhere-src-6.8.3/src/3rdparty/D3D12MemoryAllocator/qt_attribution.json
+f128d39b7a95b4235bd228d231646278dc6c24b2
+MIT License
+MIT
+Copyright (c) 2019-2022 Advanced Micro Devices, Inc. All rights reserved.
+LICENSE.txt
+
+Vulkan Memory Allocator — qtbase-everywhere-src-6.8.3/src/3rdparty/VulkanMemoryAllocator/qt_attribution.json
+3.0.1
+MIT License
+MIT
+Copyright (c) 2017-2024 Advanced Micro Devices, Inc. All rights reserved.
+LICENSE.txt
+
+Native Style for Android — qtbase-everywhere-src-6.8.3/src/3rdparty/android/qt_attribution.json
+Apache License 2.0
+Apache-2.0
+Copyright (C) 2005 The Android Open Source Project
+LICENSE
+
+BLAKE2 (reference implementation) — qtbase-everywhere-src-6.8.3/src/3rdparty/blake2/qt_attribution.json
+ed1974ea83433eba7b2d95c5dcd9ac33cb847913
+Creative Commons Zero v1.0 Universal or Apache License 2.0
+CC0-1.0 OR Apache-2.0
+Copyright 2012, Samuel Neves <sneves@dei.uc.pt>
+COPYING
+
+Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles — qtbase-everywhere-src-6.8.3/src/3rdparty/double-conversion/qt_attribution.json
+3.3.0
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright 2006-2012, the V8 project authors
+LICENSE
+
+Easing Equations by Robert Penner — qtbase-everywhere-src-6.8.3/src/3rdparty/easing/qt_attribution.json
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright (c) 2001 Robert Penner
+LICENSE
+
+forkfd — qtbase-everywhere-src-6.8.3/src/3rdparty/forkfd/qt_attribution.json
+MIT License
+MIT
+Copyright (C) 2016 Intel Corporation
+Copyright (C) 2015 Klarälvdalens Datakonsult AB, a KDAB Group company, info@kdab.com
+LICENSE
+
+Freetype 2 — qtbase-everywhere-src-6.8.3/src/3rdparty/freetype/qt_attribution.json
+2.13.3
+Freetype Project License or GNU General Public License v2.0 only
+FTL OR GPL-2.0-only
+Copyright (c) 2007-2014 Adobe Systems Incorporated
+Copyright (c) 2004-2024 Albert Chin-A-Young
+Copyright (c) 2018-2024 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 1996-2024 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg
+Copyright (c) 2004-2024 David Turner, Robert Wilhelm, Werner Lemberg and George Williams
+Copyright (c) 2022-2024 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
+Copyright (c) 2008-2024 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya
+Copyright (c) 2003-2024 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2005-2024 David Turner
+Copyright (c) 2007-2024 Derek Clegg and Michael Toftdal
+Copyright (c) 2007 Dmitry Timoshkov for Codeweavers
+Copyright (c) 2001-2015 Francesco Zappa Nardelli
+Copyright (c) 2005, 2007, 2008, 2013 George Williams
+Copyright (c) 2013-2024 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill
+Copyright (c) 2013-2022 Google, Inc.
+Copyright (c) 2003 Huw D M Davies for Codeweavers
+Copyright (c) 2010-2024 Joel Klinghed
+Copyright (c) 1996-2024 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2003-2024 Masatake YAMATO and Redhat K.K.
+Copyright (c) 2004-2024 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019-2024 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2009-2024 Oran Agra and Mickey Gabel
+Copyright (c) 2007-2024 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+Copyright (c) 2002-2024 Roberto Alameda
+Copyright (c) 2015-2024 Werner Lemberg
+Copyright (c) 2004-2024 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019 nyorain
+Copyright (c) 2022-2024 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches
+Copyright (C) 2009, 2023  Red Hat, Inc.
+LICENSE.txt
+
+Freetype 2 - zlib — qtbase-everywhere-src-6.8.3/src/3rdparty/freetype/qt_attribution.json
+zlib License
+Zlib
+Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler
+ZLIB-LICENSE.txt
+
+Freetype 2 - Bitmap Distribution Format (BDF) support — qtbase-everywhere-src-6.8.3/src/3rdparty/freetype/qt_attribution.json
+MIT License
+MIT
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 2001-2014 Francesco Zappa Nardelli
+BDF-LICENSE.txt
+
+Freetype 2 - Portable Compiled Format (PCF) support — qtbase-everywhere-src-6.8.3/src/3rdparty/freetype/qt_attribution.json
+MIT License and MIT Open Group variant
+MIT AND MIT-open-group
+Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000-2014 Francesco Zappa Nardelli
+Copyright (c) 1990, 1994, 1998 The Open Group
+PCF-LICENSE.txt
+
+Gradle wrapper — qtbase-everywhere-src-6.8.3/src/3rdparty/gradle/qt_attribution.json
+8.10
+Apache License 2.0
+Apache-2.0
+Copyright (C) 2024 Gradle Inc.
+LICENSE
+
+HarfBuzz-NG — qtbase-everywhere-src-6.8.3/src/3rdparty/harfbuzz-ng/qt_attribution.json
+10.4.0
+MIT License
+MIT
+Copyright © 2010-2022  Google, Inc.
+Copyright © 2015-2020  Ebrahim Byagowi
+Copyright © 2019,2020  Facebook, Inc.
+Copyright © 2012,2015  Mozilla Foundation
+Copyright © 2011  Codethink Limited
+Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+Copyright © 2009  Keith Stribley
+Copyright © 2011  Martin Hosken and SIL International
+Copyright © 2007  Chris Wilson
+Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+Copyright © 1998-2005  David Turner and Werner Lemberg
+Copyright © 2016  Igalia S.L.
+Copyright © 2022  Matthias Clasen
+Copyright © 2018,2021  Khaled Hosny
+Copyright © 2018,2019,2020  Adobe, Inc
+Copyright © 2013-2015  Alexei Podtelezhnikov
+COPYING
+
+IAccessible2 IDL Specification — qtbase-everywhere-src-6.8.3/src/3rdparty/iaccessible2/qt_attribution.json
+1.3.0
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright (c) 2000, 2006 Sun Microsystems, Inc.
+Copyright (c) 2006 IBM Corporation
+Copyright (c) 2007, 2010, 2012, 2013 Linux Foundation
+IAccessible2 is a trademark of the Linux Foundation. The IAccessible2 mark may be used in accordance with the Linux Foundation Trademark Policy to indicate compliance with the IAccessible2 specification.
+LICENSE
+
+sRGB color profile icc file — qtbase-everywhere-src-6.8.3/src/3rdparty/icc/qt_attribution.json
+International Color Consortium License
+LicenseRef-ICC-License
+Copyright International Color Consortium, 2015
+LICENSE.txt
+
+LibJPEG-turbo — qtbase-everywhere-src-6.8.3/src/3rdparty/libjpeg/qt_attribution.json
+3.1.0
+Independent JPEG Group License and BSD 3-Clause "New" or "Revised" License
+IJG AND BSD-3-Clause
+
+LibPNG — qtbase-everywhere-src-6.8.3/src/3rdparty/libpng/qt_attribution.json
+1.6.47
+libpng License and PNG Reference Library version 2
+Libpng AND libpng-2.0
+Copyright (c) 1995-2025 The PNG Reference Library Authors
+Copyright (c) 2000-2025 Cosmin Truta
+Copyright (c) 1998-2018 Glenn Randers-Pehrson
+Copyright (c) 1996-1997 Andreas Dilger
+Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+Copyright (c) 2000-2017 Simon-Pierre Cadieux
+Copyright (c) 2000-2017 Eric S. Raymond
+Copyright (c) 2000-2017 Mans Rullgard
+Copyright (c) 2000-2017 Gilles Vollant
+Copyright (c) 2000-2017 James Yu
+Copyright (c) 2000-2017 Mandar Sahastrabuddhe
+Copyright (c) 1998-2000 Tom Lane
+Copyright (c) 1998-2000 Willem van Schaik
+Copyright (c) 1996-1997 John Bowler
+Copyright (c) 1996-1997 Kevin Bracey
+Copyright (c) 1996-1997 Sam Bushell
+Copyright (c) 1996-1997 Magnus Holmgren
+Copyright (c) 1996-1997 Greg Roelofs
+Copyright (c) 1996-1997 Tom Tanner
+Copyright (c) 1995-1996 Dave Martindale
+Copyright (c) 1995-1996 Paul Schmidt
+Copyright (c) 1995-1996 Tim Wegner
+LICENSE
+
+The Public Suffix List — qtbase-everywhere-src-6.8.3/src/3rdparty/libpsl/qt_attribution.json
+47264b57765919188b9f4144de8d95cf77e1b6dc, fetched on 2025-01-22
+Mozilla Public License 2.0
+MPL-2.0
+The list was originally provided by Jo Hermans <jo.hermans@gmail.com>.
+It is now maintained on github (https://github.com/publicsuffix/list).
+PSL-LICENSE.txt
+
+libpsl - C library to handle the Public Suffix List — qtbase-everywhere-src-6.8.3/src/3rdparty/libpsl/qt_attribution.json
+664f3dc85259ec65e30248a61fa1c45b7b0e4c3f
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright 2014-2016 The Chromium Authors. All rights reserved.
+src/LICENSE.chromium
+
+MD4 — qtbase-everywhere-src-6.8.3/src/3rdparty/md4/qt_attribution.json
+Public Domain
+CC0-1.0
+Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
+
+MD4C — qtbase-everywhere-src-6.8.3/src/3rdparty/md4c/qt_attribution.json
+0.5.2
+MIT License
+MIT
+Copyright © 2016-2024 Martin Mitáš
+LICENSE.md
+
+MD5 — qtbase-everywhere-src-6.8.3/src/3rdparty/md5/qt_attribution.json
+Public Domain
+CC0-1.0
+Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
+
+PCRE2 — qtbase-everywhere-src-6.8.3/src/3rdparty/pcre2/qt_attribution.json
+10.45
+BSD 3-clause "New" or "Revised" License with PCRE2 binary-like Packages Exception
+LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception
+Copyright (c) 1997-2024 University of Cambridge
+Copyright (c) 2010-2024 Zoltan Herczeg
+LICENCE.md
+
+PCRE2 - Stack-less Just-In-Time Compiler — qtbase-everywhere-src-6.8.3/src/3rdparty/pcre2/qt_attribution.json
+10.45
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (c) 2009-2024 Zoltan Herczeg
+LICENCE-SLJIT
+
+Pixman — qtbase-everywhere-src-6.8.3/src/3rdparty/pixman/qt_attribution.json
+0.17.12
+MIT License
+MIT
+Copyright © 2009 Nokia Corporation
+LICENSE
+
+Secure Hash Algorithms SHA-384 and SHA-512 — qtbase-everywhere-src-6.8.3/src/3rdparty/rfc6234/qt_attribution.json
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
+LICENSE
+
+Secure Hash Algorithm SHA-1 — qtbase-everywhere-src-6.8.3/src/3rdparty/sha1/qt_attribution.json
+Public Domain
+LicenseRef-SHA1-Public-Domain
+Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
+Copyright (C) 2016 The Qt Company Ltd
+
+Secure Hash Algorithm SHA-3 - brg_endian — qtbase-everywhere-src-6.8.3/src/3rdparty/sha3/qt_attribution.json
+4b9e13ead2c5b5e41ca27c65de4dd69ae0bac228
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
+BRG_ENDIAN_LICENSE
+
+Secure Hash Algorithm SHA-3 - Keccak — qtbase-everywhere-src-6.8.3/src/3rdparty/sha3/qt_attribution.json
+3.2
+Creative Commons Zero v1.0 Universal
+CC0-1.0
+Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.
+To the extent possible under law, the implementers have waived all copyright
+and related or neighboring rights to the source code in this file.
+CC0_LICENSE
+
+SipHash Algorithm — qtbase-everywhere-src-6.8.3/src/3rdparty/siphash/qt_attribution.json
+Creative Commons Zero v1.0 Universal
+CC0-1.0
+Copyright (C) 2012-2014 Jean-Philippe Aumasson
+Copyright (C) 2012-2014 Daniel J. Bernstein <djb@cr.yp.to>
+Copyright (C) 2016 Intel Corporation
+
+SQLite — qtbase-everywhere-src-6.8.3/src/3rdparty/sqlite/qt_attribution.json
+3.49.1
+SQLite Blessing
+blessing
+The authors disclaim copyright to the source code. However, a license can be obtained if needed.
+
+TinyCBOR — qtbase-everywhere-src-6.8.3/src/3rdparty/tinycbor/qt_attribution.json
+0.6.1
+MIT License
+MIT
+Copyright (C) 2015-2021 Intel Corporation
+LICENSE
+
+DejaVu Fonts — qtbase-everywhere-src-6.8.3/src/3rdparty/wasm/qt_attribution.json
+2.37
+Bitstream Vera Font License
+Bitstream-Vera
+Copyright (c) 2003 by Bitstream, Inc
+Copyright (c) 2006 by Tavmjong Bah
+(c) American Mathematical Society
+DEJAVU-LICENSE
+
+Wintab API — qtbase-everywhere-src-6.8.3/src/3rdparty/wintab/qt_attribution.json
+LCS-Telegraphics License
+LicenseRef-Lcs-Telegraphics
+Copyright 1991-1998 by LCS/Telegraphics.
+
+XCB-XInput — qtbase-everywhere-src-6.8.3/src/3rdparty/xcb/qt_attribution.json
+MIT License
+MIT
+Copyright (C) 2001-2006 Bart Massey, Jamey Sharp, and Josh Triplett.
+Copyright (C) 2006 Peter Hutterer
+Copyright (C) 2013 Daniel Martin
+LICENSE
+
+Data Compression Library (zlib) — qtbase-everywhere-src-6.8.3/src/3rdparty/zlib/qt_attribution.json
+1.3.1
+zlib License
+Zlib
+(C) 1995-2024 Jean-loup Gailly and Mark Adler
+LICENSE
+
+QEventDispatcher on macOS — qtbase-everywhere-src-6.8.3/src/corelib/kernel/qt_attribution.json
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright (c) 2007-2008, Apple, Inc.
+QEVENTDISPATCHER_CF_LICENSE.txt
+
+Apache Tika MimeType Definitions — qtbase-everywhere-src-6.8.3/src/corelib/mimetypes/3rdparty/qt_attribution.json
+5101bc7fb090ed7deffe56837d7633c9485a1e5d
+Apache License 2.0
+Apache-2.0
+Copyright 2024 The Apache Software Foundation
+
+Unicode Character Database (UCD) — qtbase-everywhere-src-6.8.3/src/corelib/text/qt_attribution.json
+34
+Unicode License Agreement - Data Files and Software (2016)
+Unicode-3.0
+Copyright (C) 1991-2022 Unicode, Inc.
+
+Unicode Common Locale Data Repository (CLDR) — qtbase-everywhere-src-6.8.3/src/corelib/text/qt_attribution.json
+v46.1
+Unicode License v3
+Unicode-3.0
+Copyright (C) 2004-2023 Unicode, Inc.
+
+libdus-1 headers — qtbase-everywhere-src-6.8.3/src/dbus/qt_attribution.json
+dbus-1.13.12
+Academic Free License v2.1, or GNU General Public License v2.0 or later
+AFL-2.1 OR GPL-2.0-or-later
+Copyright (C) 2002, 2003 CodeFactory AB
+Copyright (C) 2004, 2005 Red Hat, Inc.
+LIBDBUS-1-LICENSE.txt
+
+OpenGL Headers — qtbase-everywhere-src-6.8.3/src/gui/opengl/qt_attribution.json
+Revision 27684
+MIT License
+MIT
+Copyright (c) 2013-2014 The Khronos Group Inc.
+KHRONOS_LICENSE.txt
+
+OpenGL ES 2 Headers — qtbase-everywhere-src-6.8.3/src/gui/opengl/qt_attribution.json
+Revision 27673
+MIT License
+MIT
+Copyright (c) 2013-2014 The Khronos Group Inc.
+KHRONOS_LICENSE.txt
+
+Anti-aliasing rasterizer from FreeType 2 — qtbase-everywhere-src-6.8.3/src/gui/painting/qt_attribution.json
+Freetype Project License or GNU General Public License v2.0 only
+FTL OR GPL-2.0-only
+Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg.
+../../3rdparty/freetype/LICENSE.txt
+
+Smooth Scaling Algorithm — qtbase-everywhere-src-6.8.3/src/gui/painting/qt_attribution.json
+BSD 2-clause "Simplified" License and Imlib2 License
+BSD-2-Clause AND Imlib2
+Copyright (C) 2004, 2005 Daniel M. Duley.
+(C) Carsten Haitzler and various contributors.
+(C) Willem Monsuwe <willem@stack.nl>
+QIMAGETRANSFORM_LICENSE.txt
+
+X Server helper — qtbase-everywhere-src-6.8.3/src/gui/painting/qt_attribution.json
+X11 License and Historical Permission Notice and Disclaimer
+X11 AND HPND
+Copyright (c) 1987, 1988 X Consortium
+Copyright 1987, 1988 by Digital Equipment Corporation, Maynard, Massachusetts.
+XCONSORTIUM_LICENSE.txt
+
+Mipmap generator for D3D12 — qtbase-everywhere-src-6.8.3/src/gui/rhi/qt_attribution.json
+0aa79bad78992da0b6a8279ddb9002c1753cb849
+MIT License
+MIT
+Copyright (c) 2015 Microsoft
+MiniEngine_LICENSE.txt
+
+Adobe Glyph List For New Fonts — qtbase-everywhere-src-6.8.3/src/gui/text/qt_attribution.json
+1.7
+BSD 3-Clause "New" or "Revised" License
+BSD-3-Clause
+Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
+AGLFN_LICENSE.txt
+
+Vulkan API Registry — qtbase-everywhere-src-6.8.3/src/gui/vulkan/qt_attribution.json
+1.3.223
+Apache License 2.0 or MIT License
+Apache-2.0 OR MIT
+Copyright (c) 2015-2022 The Khronos Group Inc.
+LICENSE.txt
+
+Cocoa Platform Plugin — qtbase-everywhere-src-6.8.3/src/plugins/platforms/cocoa/qt_attribution.json
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Copyright (c) 2007-2008, Apple, Inc.
+COCOA_LICENSE.txt
+
+cmake-runcmake-test-modules — qtbase-everywhere-src-6.8.3/src/testinternal/3rdparty/cmake/qt_attribution.json
+3.31.5
+BSD 3-Clause "New" or "Revised" License
+BSD-3-Clause
+Copyright © 2000-2024 Kitware, Inc. and Contributors
+Copyright.txt
+
+Catch2 — qtbase-everywhere-src-6.8.3/src/testlib/3rdparty/catch2/qt_attribution.json
+2.13.10
+Boost Software License 1.0
+BSL-1.0
+Copyright (c) 2022 Two Blue Cubes Ltd. All rights reserved.
+LICENSE.txt
+
+Cycle — qtbase-everywhere-src-6.8.3/src/testlib/3rdparty/cycle/qt_attribution.json
+3.3.10
+MIT License
+MIT
+Copyright (c) 2003, 2007-14 Matteo Frigo
+Copyright (c) 2003, 2007-14 Massachusetts Institute of Technology
+LICENSE.txt
+
+Linux Performance Events — qtbase-everywhere-src-6.8.3/src/testlib/3rdparty/linux/qt_attribution.json
+6.13
+GNU General Public License v2.0 only with Linux Syscall Note
+GPL-2.0-only WITH Linux-syscall-note
+Copyright (C) 2008-2009, Thomas Gleixner <tglx@linutronix.de>
+Copyright (C) 2008-2011, Red Hat, Inc., Ingo Molnar
+Copyright (C) 2008-2011, Red Hat, Inc., Peter Zijlstra
+LICENSE.txt
+
+Valgrind — qtbase-everywhere-src-6.8.3/src/testlib/3rdparty/valgrind/qt_attribution.json
+3.24.0
+BSD 4-clause "Original" or "Old" License
+BSD-4-Clause
+Copyright (C) 2000-2017 Julian Seward
+Copyright (C) 2003-2017 Josef Weidendorfer.
+LICENSE.txt
+
+JavaScriptCore Macro Assembler — qtdeclarative-everywhere-src-6.8.3/src/3rdparty/masm/qt_attribution.json
+BSD 2-clause "Simplified" License
+BSD-2-Clause
+Copyright (C) 2003-2018 Apple Inc. All rights reserved.
+Copyright (C) 2007 Justin Haygood (jhaygood@reaktix.com)
+Copyright (C) 2007-2009 Torch Mobile, Inc. All rights reserved. (http://www.torchmobile.com/)
+Copyright (C) 2009, 2010 University of Szeged
+Copyright (C) 2009-2011 STMicroelectronics. All rights reserved.
+Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+Copyright (C) 2010 Peter Varga (pvarga@inf.u-szeged.hu), University of Szeged
+Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+Copyright (C) 2010, 2011 Research In Motion Limited. All rights reserved.
+Copyright (C) 2011 Google Inc. All rights reserved.
+Copyright (C) 2013 Samsung Electronics. All rights reserved.
+Copyright (C) 2015 Cisco Systems, Inc. All rights reserved.
+Copyright (c) 2002-2009 Vivek Thampi
+LICENSE
+
+Shadow values from Angular Material — qtdeclarative-everywhere-src-6.8.3/src/quickcontrols/material/qt_attribution.json
+MIT License
+MIT
+Copyright (c) 2014-2016 Google, Inc
+LICENSE.ANGULARJS.txt
+
+Clip2Tri Polygon Triangulation Library — qtpositioning-everywhere-src-6.8.3/src/3rdparty/clip2tri/qt_attribution.json
+MIT License
+MIT
+Copyright (c) 2014 Bitfighter developers
+LICENSE
+
+Clipper Polygon Clipping Library — qtpositioning-everywhere-src-6.8.3/src/3rdparty/clipper/qt_attribution.json
+6.4.2
+Boost Software License 1.0
+BSL-1.0
+Copyright Angus Johnson 2010-2017
+LICENSE
+
+Poly2Tri Polygon Triangulation Library — qtpositioning-everywhere-src-6.8.3/src/3rdparty/poly2tri/qt_attribution.json
+commit a922022da4c0d3a55b1d6b6d634219caea653053
+BSD 3-clause "New" or "Revised" License
+BSD-3-Clause
+Poly2Tri Copyright (c) 2009-2010, Poly2Tri Contributors
+LICENSE
+
+SPIRV-Cross — qtshadertools-everywhere-src-6.8.3/src/3rdparty/SPIRV-Cross/qt_attribution.json
+2d990d355a296ae1e368585810f884ebadcc4773
+Apache License 2.0 and MIT Khronos - old variant
+Apache-2.0 AND LicenseRef-MIT-Khronos-old
+
+glslang — qtshadertools-everywhere-src-6.8.3/src/3rdparty/glslang/qt_attribution.json
+14.2.0
+BSD 3-Clause "New" or "Revised" License, and MIT Khronos - old variant, and Apache License 2.0, and GNU General Public License v3.0 or later with Bison exception 2.2, and AML glslang variant License
+BSD-3-Clause AND LicenseRef-MIT-Khronos-old AND Apache-2.0 AND GPL-3.0-or-later WITH Bison-exception-2.2 AND AML-glslang
+LICENSE.txt
+
+XSVG — qtsvg-everywhere-src-6.8.3/src/svg/qt_attribution.json
+Historical Permission Notice and Disclaimer - sell variant
+HPND-sell-variant
+Copyright 2002 USC/Information Sciences Institute
+XSVG_LICENSE.txt
+
+Gumbo — qttools-everywhere-src-6.8.3/src/assistant/qlitehtml/src/3rdparty/qt_attribution.json
+0.10.1
+Apache License 2.0 AND MIT
+Apache-2.0 AND MIT
+
+litehtml — qttools-everywhere-src-6.8.3/src/assistant/qlitehtml/src/3rdparty/qt_attribution.json
+v0.9
+BSD 3-Clause "New" or "Revised" License
+BSD-3-Clause
+Copyright (c) 2013, Yuri Kobets (tordex)
+litehtml/LICENSE
+
+Catch2 — qttools-everywhere-src-6.8.3/src/qdoc/catch/qt_attribution.json
+2.13.10
+Boost Software License 1.0
+BSL-1.0
+Copyright (c) 2022 Two Blue Cubes Ltd. All rights reserved.
+CATCH_LICENSE.txt
+
+QualTypeNames — qttools-everywhere-src-6.8.3/src/qdoc/qdoc/src/qdoc/clang/AST/qt_attribution.json
+16.0
+Apache License 2.0
+Apache-2.0 WITH LLVM-exception
+Copyright assigned to LLVM project contributors.
+LLVM_LICENSE.txt

@@ -11,6 +11,7 @@
 #endif
 
 #include <QtDebug>
+#include <QJsonDocument>
 #include <QMutexLocker>
 
 #include "seafile-applet.h"
@@ -394,6 +395,33 @@ bool SeafileRpcClient::hasLocalRepo(const QString& repo_id)
     return true;
 }
 
+bool SeafileRpcClient::getPendingUpdates(const QString& repoId, QJsonArray* updates)
+{
+    if (!connected_ || !updates) return false;
+    GError* error = nullptr;
+    auto* result = searpc_client_call__string(seafile_rpc_client_, "seafile_get_pending_updates",
+                                              &error, 1, "string", repoId.isEmpty() ? "" : toCStr(repoId));
+    const auto data = !error && result ? QJsonDocument::fromJson(QByteArray(result)) : QJsonDocument();
+    if (error) g_error_free(error);
+    g_free(result);
+    if (!data.isArray()) return false; // A failed query must never appear as an empty queue.
+    *updates = data.array();
+    return true;
+}
+
+bool SeafileRpcClient::resolvePendingUpdate(const QString& repoId, const QString& relative,
+                                           const QString& version)
+{
+    if (!connected_ || repoId.isEmpty() || relative.isEmpty() || version.isEmpty()) return false;
+    GError* error = nullptr;
+    const int result = searpc_client_call__int(seafile_rpc_client_, "seafile_resolve_pending_update",
+                                               &error, 3, "string", toCStr(repoId),
+                                               "string", toCStr(relative), "string", toCStr(version));
+    if (!error) return result == 0;
+    g_error_free(error);
+    return false;
+}
+
 void SeafileRpcClient::getSyncStatus(LocalRepo &repo)
 {
     readSyncStatus(repo, true);
@@ -609,15 +637,11 @@ int SeafileRpcClient::unsyncReposByAccount(const QUrl& server_url,
                                         "string", toCStr(server_url.toString()),
                                         "string", toCStr(email));
 
-    if (ret < 0 && err) {
-        if (error) {
-            *err = QString::fromUtf8(error->message);
-            g_error_free(error);
-        } else {
-            *err = tr("Unknown error");
-        }
+    if (error || ret < 0) {
+        if (err) *err = error ? QString::fromUtf8(error->message) : tr("Check Sync issues before retrying.");
+        if (error) g_error_free(error);
+        return -1;
     }
-
     return ret;
 }
 
@@ -714,11 +738,9 @@ int SeafileRpcClient::getRepoTransferInfo(const QString& repo_id, int *rate, int
                   "rt_state", &rt,
                   NULL);
 
-    if (total == 0) {
-        *percent = 0;
-    } else {
-        *percent = (int)(100 * finished / total);
-    }
+    // Unknown totals must not appear as zero progress. Avoid integer overflow.
+    *percent = total > 0 && finished >= 0 && finished <= total
+             ? int(100.0 * double(finished) / double(total)) : -1;
 
     if (rt) {
         if (rt_state) {

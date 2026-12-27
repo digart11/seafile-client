@@ -13,9 +13,17 @@
 // Approved glass-prototype/main.cpp visual primitives, integrated with Seafile.
 // No daemon, authentication or synchronization implementation lives in this view.
 #include "glass-main-view.h"
+#include "digart-version.h"
+#include "secondary-theme.h"
+#include "graphite-appearance-editor.h"
 #include "cloud-folder.h"
 #include "server-activity-view.h"
 #include "dashboard-layout.h"
+#include "dashboard-typography.h"
+#ifdef GRAPHITE_PREVIEW
+#include "graphite-history.h"
+void showGraphiteSample(QWidget *parent, const QString &page, const QString &capture = {});
+#endif
 #include "sync-paths.h"
 #include <QtWidgets>
 #include <QIconEngine>
@@ -24,6 +32,8 @@
 #include "account-mgr.h"
 #include "account-info-service.h"
 #include "account-storage.h"
+#include "account-scope.h"
+#include "graphite-capacity.h"
 #include "avatar-service.h"
 #include "daemon-mgr.h"
 #include "repo-service.h"
@@ -38,6 +48,8 @@
 #include "repos-tab.h"
 #include "selective-sync-dialog.h"
 #include "tray-icon.h"
+#include "graphite-issue-info.h"
+#include "sync-error-service.h"
 #include "api/api-error.h"
 #include "utils/utils.h"
 
@@ -50,11 +62,12 @@
 #endif
 
 namespace {
-const char kGlassBuildId[] = "Glass P1 / 2026.11.14.1";
+
 #ifdef Q_OS_WIN32
 // Native material policy adapted from Trace; rollback follows PastX.
 // Tint is painted independently, as in Copy Manager. No global window opacity.
-static QString material(HWND w, bool enabled) {
+static QString material(HWND w, const GraphiteAppearance::Options &appearance) {
+    const bool enabled=appearance.glass && appearance.transparency>0;
     struct Accent { int state; DWORD flags,color,animation; };
     struct Data { int attribute; void* data; SIZE_T size; };
     using Setter=BOOL(WINAPI*)(HWND,Data*);
@@ -66,8 +79,22 @@ static QString material(HWND w, bool enabled) {
     DWORD transparency=1,size=sizeof(transparency);RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"EnableTransparency",RRF_RT_REG_DWORD,nullptr,&transparency,&size);
     BOOL composition=FALSE;HRESULT compositionResult=DwmIsCompositionEnabled(&composition);
     if(!enabled || !policyRead || FAILED(compositionResult) || !composition || !transparency || (hc.dwFlags&HCF_HIGHCONTRASTON) || GetSystemMetrics(SM_REMOTESESSION)) return "Opaque fallback";
+    if (appearance.blur==GraphiteAppearance::Clear) return "Clear glass";
     MARGINS m{-1,-1,-1,-1};
     if(FAILED(DwmExtendFrameIntoClientArea(w,&m))) {reset();return "Opaque fallback";}
+    // Windows exposes distinct compositing materials, not a blur radius.
+    // Try stronger Desktop Acrylic first only when explicitly selected.
+    if (appearance.blur==GraphiteAppearance::Strong) {
+        DWORD acrylic=3;
+        if(SUCCEEDED(DwmSetWindowAttribute(w,38,&acrylic,sizeof(acrylic)))) return "Desktop Acrylic";
+        if(set) {
+            Accent a{4,0,0x01000000,0};
+            Data d{19,&a,sizeof(a)};
+            if(set(w,&d))return "Acrylic blur";
+        }
+        reset();
+        if(FAILED(DwmExtendFrameIntoClientArea(w,&m))) {reset();return "Opaque fallback";}
+    }
     // Exact GlassLab Mode 3 policy: Accent=3, flags=0, GradientColor=0.
     if(set){Accent a{3,0,0,0};Data d{19,&a,sizeof(a)};if(set(w,&d))return "Native blur · GlassLab Mode 3";}
     // Remove a possibly partial accent request before Desktop Acrylic fallback.
@@ -94,7 +121,7 @@ public:
         const qreal side = qMin(rect.width(), rect.height());
         p->translate(rect.x() + (rect.width() - side) / 2., rect.y() + (rect.height() - side) / 2.);
         p->scale(side / 24., side / 24.);
-        p->setPen(QPen(mode == QIcon::Disabled ? QColor("#737d8c") : color_,
+        p->setPen(QPen(GraphiteAppearance::color(mode == QIcon::Disabled ? QColor("#737d8c") : color_),
                        1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p->setBrush(Qt::NoBrush);
         if (name_ == "folder") {
@@ -122,6 +149,16 @@ public:
                 if (i == 0) gear.moveTo(pt); else gear.lineTo(pt);
             }
             gear.closeSubpath(); p->drawPath(gear); p->drawEllipse(QPointF(12,12),3,3);
+        } else if (name_ == "pauseControl" || name_ == "resumeControl") {
+            // Solid button glyphs, independent of the status ring's outline glyph.
+            p->setBrush(p->pen().color());
+            p->setPen(Qt::NoPen);
+            if (name_ == "pauseControl") {
+                p->drawRoundedRect(QRectF(6,4.5,4.2,15),1.25,1.25);
+                p->drawRoundedRect(QRectF(13.8,4.5,4.2,15),1.25,1.25);
+            } else {
+                p->drawPolygon(QPolygonF{{7,4},{20,12},{7,20}});
+            }
         } else if (name_ == "pause") {
             p->drawRoundedRect(QRectF(6,5,3,14),1,1);
             p->drawRoundedRect(QRectF(15,5,3,14),1,1);
@@ -130,6 +167,8 @@ public:
             if (name_ == "down") { p->translate(24,24); p->rotate(180); }
             p->drawLine(QPointF(12,20),QPointF(12,4));
             p->drawPolyline(QPolygonF{{6,10},{12,4},{18,10}});
+        } else if (name_ == "chevron") {
+            p->drawPolyline(QPolygonF{{5,9},{12,16},{19,9}});
         } else if (name_ == "clock") {
             p->drawEllipse(QRectF(3,3,18,18));
             p->drawPolyline(QPolygonF{{12,7},{12,12},{16,15}});
@@ -145,13 +184,13 @@ public:
         } else if (name_ == "manage") {
             for (int y : {6,12,18}) {
                 p->drawLine(QPointF(3,y),QPointF(21,y));
-                p->setBrush(QColor("#252e3a"));
+                p->setBrush(GraphiteAppearance::color(QColor("#252e3a")));
                 p->drawRoundedRect(QRectF(y == 12 ? 14 : 6,y-2,4,4),1,1);
                 p->setBrush(Qt::NoBrush);
             }
         } else if (name_ == "more") {
             p->setPen(Qt::NoPen);
-            p->setBrush(mode == QIcon::Disabled ? QColor("#737d8c") : color_);
+            p->setBrush(GraphiteAppearance::color(mode == QIcon::Disabled ? QColor("#737d8c") : color_));
             for (int x : {5, 12, 19})
                 p->drawEllipse(QPointF(x, 12), 1.8, 1.8);
         } else {
@@ -202,6 +241,18 @@ private:
     QIcon icon_;
 };
 
+// Keep decimal units consistent with the capacity editor and activity list.
+QString dashboardBytes(qint64 bytes)
+{
+    if (bytes < 0) return QStringLiteral("—");
+    static const char *units[] = {"B","KB","MB","GB","TB","PB","EB"};
+    double amount = double(bytes);
+    int unit = 0;
+    while (amount >= 1000 && unit < 6) { amount /= 1000; ++unit; }
+    const int precision = unit && qAbs(amount - qRound64(amount)) >= 0.05 ? 1 : 0;
+    return QLocale().toString(amount,'f',precision) + QLatin1Char(' ') + units[unit];
+}
+
 QString dashboardFontFamily()
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -219,7 +270,7 @@ class CaptionButton:public QAbstractButton {
     int kind;
 public:
     CaptionButton(int k,QWidget* owner):QAbstractButton(owner),kind(k){setFixedSize(46,32);setFocusPolicy(Qt::StrongFocus);sync();}
-    void sync(){setToolTip(kind==0?"Minimize":kind==2?"Close":window()->isMaximized()?"Restore":"Maximize");setAccessibleName(toolTip());update();}
+    void sync(){setToolTip(kind==0?tr("Minimize"):tr("Close"));setAccessibleName(toolTip());update();}
 protected:
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     void enterEvent(QEnterEvent*e)override{QAbstractButton::enterEvent(e);update();}
@@ -227,90 +278,106 @@ protected:
     void enterEvent(QEvent*e)override{QAbstractButton::enterEvent(e);update();}
 #endif
     void leaveEvent(QEvent*e)override{QAbstractButton::leaveEvent(e);update();}
-    void paintEvent(QPaintEvent*)override{QPainter p(this);if(underMouse()||isDown())p.fillRect(rect(),kind==2?QColor(isDown()?"#a82118":"#c42b1c"):QColor(255,255,255,isDown()?20:35));p.translate(width()/2.,height()/2.);p.setPen(QPen(QColor("#e8edf5"),1));if(kind==0)p.drawLine(QPointF(-5,0),QPointF(5,0));else if(kind==2){p.drawLine(QPointF(-5,-5),QPointF(5,5));p.drawLine(QPointF(5,-5),QPointF(-5,5));}else if(window()->isMaximized()){p.drawPolyline(QPolygonF{{-3,-4},{5,-4},{5,4},{3,4}});p.drawRect(QRectF(-5,-2,8,8));}else p.drawRect(QRectF(-5,-5,10,10));if(hasFocus()){p.setPen(QPen(QColor("#9facc0"),1,Qt::DotLine));p.drawRect(QRectF(-20,-13,40,26));}}
+    void paintEvent(QPaintEvent*)override{QPainter p(this);if(underMouse()||isDown())p.fillRect(rect(),kind==2?QColor(isDown()?"#a82118":"#c42b1c"):QColor(255,255,255,isDown()?20:35));p.translate(width()/2.,height()/2.);p.setPen(QPen((underMouse()||isDown()) && kind==2 ? QColor("#ffffff") : GraphiteAppearance::color(QColor("#e8edf5")),1));if(kind==0)p.drawLine(QPointF(-5,0),QPointF(5,0));else if(kind==2){p.drawLine(QPointF(-4.5,-4.5),QPointF(4.5,4.5));p.drawLine(QPointF(4.5,-4.5),QPointF(-4.5,4.5));}if(hasFocus()){p.setPen(QPen(GraphiteAppearance::color(QColor("#9facc0")),1,Qt::DotLine));p.drawRect(QRectF(-12,-11,24,22));}}
 };
-class Panel : public QWidget {
+// Elide only the painted line. Keep the full name for accessibility and tooltips.
+class DashboardLabel final : public QLabel {
 public:
-    enum Surface { Header, Library, Recent, Transfer };
-    explicit Panel(Surface surface) : surface_(surface)
-    {
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    }
+    using QLabel::QLabel;
 protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const QRectF bounds = QRectF(rect()).adjusted(.625, .625, -.625, -.625);
-        QLinearGradient shade(bounds.topLeft(), bounds.bottomRight());
-        // Translucent tonal surfaces leave the approved native material visible.
-        if (surface_ == Header) {
-            shade.setColorAt(0, QColor(112, 133, 158, 82));
-            shade.setColorAt(1, QColor(75, 96, 121, 58));
-        } else if (surface_ == Library) {
-            shade.setColorAt(0, QColor(76, 89, 108, 88));
-            shade.setColorAt(1, QColor(49, 61, 79, 72));
-        } else if (surface_ == Transfer) {
-            shade.setColorAt(0, QColor(9, 17, 29, 88));
-            shade.setColorAt(1, QColor(30, 44, 62, 66));
-        } else {
-            shade.setColorAt(0, QColor(64, 75, 93, 72));
-            shade.setColorAt(1, QColor(39, 49, 65, 56));
-        }
-        QPen border(QColor(196, 211, 230, 76), 1.25);
-        p.setPen(border);
-        p.setBrush(shade);
-        p.drawRoundedRect(bounds, 16, 16);
+    void paintEvent(QPaintEvent *event) override {
+        if (textFormat()!=Qt::PlainText || fontMetrics().horizontalAdvance(text())<=width())
+            return QLabel::paintEvent(event);
+        QPainter painter(this);
+        painter.setPen(palette().color(QPalette::WindowText));
+        painter.drawText(rect(),int(alignment()) | Qt::TextSingleLine,
+                         fontMetrics().elidedText(text(),Qt::ElideMiddle,width()));
     }
-private:
-    Surface surface_;
 };
 
-// Keep full live values in QLabel's text/accessibility data. Narrow columns use
-// a smaller font instead of clipping transfer units or forcing a wider window.
-class MetricValueLabel : public QLabel {
-public:
-    MetricValueLabel() : QLabel(QString::fromUtf8("—"))
-    {
-        setTextFormat(Qt::PlainText);
-        setAlignment(Qt::AlignCenter);
-        setMinimumWidth(0);
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        setStyleSheet("color:#f5f5f7;font-size:22px;font-weight:600;background:transparent");
-    }
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        QFont fitted = font();
-        int pixels = fitted.pixelSize();
-        while (pixels > 14 && QFontMetrics(fitted).horizontalAdvance(text()) > contentsRect().width())
-            fitted.setPixelSize(--pixels);
-        p.setFont(fitted);
-        style()->drawItemText(&p, contentsRect(), alignment(), palette(), isEnabled(), text(), QPalette::WindowText);
-    }
-};
-static QLabel* label(QString text,int size=14,QString color="#f2f3f6",bool bold=false){auto*l=new QLabel(text);l->setTextFormat(Qt::PlainText);l->setStyleSheet(QString("color:%1;font-size:%2px;font-weight:%3;background:transparent").arg(color).arg(size).arg(bold?600:400));return l;}
-
-QPushButton* button(const QString& text, const QString& icon)
+QLabel *label(QString text,int size=14,QString color="#f2f3f6",bool bold=false)
 {
-    auto *b = new QPushButton(text);
-    if (!icon.isEmpty()) b->setIcon(glyph(icon));
-    b->setIconSize(QSize(20, 20));
-    b->setCursor(Qt::PointingHandCursor);
-    b->setMinimumHeight(38);
-    b->setFocusPolicy(Qt::StrongFocus);
-    return b;
+    auto *l = new DashboardLabel(text);
+    l->setTextFormat(Qt::PlainText);
+    if (size==11) l->setFont(dashboardSecondaryFont(l->font()));
+    l->setStyleSheet(QString("color:%1;font-size:%2px;font-weight:%3;background:transparent")
+                     .arg(color).arg(size).arg(bold?600:400));
+    return l;
 }
 
-// Long real account/library strings must not force the approved window wider.
 QLabel* boundedLabel(int size, const QString& color, bool bold = false)
 {
-    auto *l = label(QString(), size, color, bold);
+    auto *l = label({},size,color,bold);
     l->setMinimumWidth(0);
     l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     return l;
 }
+
+// Keep native keyboard, popup and accessibility behavior. Only the closed
+// face needs custom painting to position the arrow beside the library name.
+class LibrarySelector final : public QComboBox {
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor ink=GraphiteAppearance::color(QColor(isEnabled()?"#eeeef1":"#b9bcc7"));
+        if (hasFocus() || underMouse()) {
+            p.setBrush(GraphiteAppearance::current().light()?QColor(29,53,79,14):QColor(255,255,255,14));
+            p.setPen(hasFocus()?GraphiteAppearance::color(QColor("#89e2cc")):QColor(Qt::transparent));
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),4,4);
+        }
+        QFont face=font();
+        face.setPixelSize(17);
+        face.setWeight(QFont::DemiBold);
+        p.setFont(face);
+        const QFontMetrics fm(face);
+        const QString name=currentIndex()<0?placeholderText():currentText();
+        const int available=qMax(0,width()-24);
+        const QString title=fm.elidedText(name,Qt::ElideMiddle,available);
+        p.setPen(ink);
+        p.drawText(QRect(3,0,available,height()),Qt::AlignVCenter|Qt::TextSingleLine,title);
+        p.setPen(QPen(ink,1.3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.translate(11+qMin(available,fm.horizontalAdvance(title)),height()/2.);
+        p.drawPolyline(QPolygonF{{-4,-2},{0,2},{4,-2}});
+    }
+};
+
+// Keep path measurement and link rendering on the same font.
+class LibraryPath final : public QLabel {
+public:
+    LibraryPath() {
+        setObjectName("libraryPath");
+        setFont(dashboardSecondaryFont(font()));
+        setStyleSheet("color:#afbdd0;font-size:11px;background:transparent");
+        setMinimumWidth(0);
+        setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
+        setTextInteractionFlags(Qt::LinksAccessibleByMouse|Qt::LinksAccessibleByKeyboard);
+    }
+    void setPath(const QString &path, bool active) {
+        setToolTip(path);
+        setAccessibleName(path);
+        setTextFormat(active ? Qt::RichText : Qt::PlainText);
+        setFocusPolicy(active ? Qt::StrongFocus : Qt::NoFocus);
+        setVisible(!path.isEmpty());
+        renderPath();
+        updateGeometry();
+    }
+    QSize sizeHint() const override {
+        // Round up once so fractional character spacing never elides a fitting path.
+        return {qCeil(QFontMetricsF(font()).horizontalAdvance(toolTip()))+2,fontMetrics().height()+1};
+    }
+    QSize minimumSizeHint() const override { return {0,sizeHint().height()}; }
+    void renderPath() {
+        const QString path=width()>=sizeHint().width() ? toolTip()
+            : QFontMetricsF(font()).elidedText(toolTip(),Qt::ElideMiddle,qMax(0,width()-1));
+        setText(textFormat()==Qt::RichText
+            ? QStringLiteral("<a href=\"local-folder\" style=\"text-decoration:none;color:%1;\">%2</a>")
+                  .arg(GraphiteAppearance::color(QColor("#afbdd0")).name(),path.toHtmlEscaped())
+            : path);
+    }
+protected:
+    void resizeEvent(QResizeEvent *e) override { QLabel::resizeEvent(e); renderPath(); }
+};
 
 void setDetail(QLabel *l, const QString& text)
 {
@@ -328,323 +395,520 @@ QString droppedFolder(const QMimeData *mime)
 }
 }
 
+// Keep the original QSS layout insets. Paint one closed ring inside the
+// widget instead of joining the stylesheet's four edges to four arcs.
+static void paintDashboardPill(QWidget *widget, int fillAlpha, bool focused=false)
+{
+    QPainter painter(widget);
+    painter.setRenderHint(QPainter::Antialiasing);
+    // Snap the exclusive outer edges in device space so the widget clip
+    // cannot cut a fractional row off the ring. Keep the inset in logical px.
+    const auto transform = painter.deviceTransform();
+    const auto pixels = transform.mapRect(QRectF(widget->rect()));
+    const QRectF aligned(QPointF(qRound(pixels.left()),qRound(pixels.top())),
+                         QPointF(qRound(pixels.right()),qRound(pixels.bottom())));
+    const auto outer = transform.inverted().mapRect(aligned);
+    constexpr qreal inset = 1.75;
+    const auto inner = outer.adjusted(inset,inset,-inset,-inset);
+    const auto tint = [](int alpha) {
+        return GraphiteAppearance::current().light() ? QColor(29,53,79,alpha)
+                                                    : QColor(255,255,255,alpha);
+    };
+    QPainterPath pill;
+    pill.setFillRule(Qt::OddEvenFill);
+    pill.addRoundedRect(outer,outer.height()/2,outer.height()/2);
+    painter.fillPath(pill,tint(fillAlpha));
+    pill.addRoundedRect(inner,inner.height()/2,inner.height()/2);
+    const auto edge = focused ? GraphiteAppearance::color(QColor("#89e2cc"))
+                              : tint(widget->isEnabled() ? 46 : 23);
+    painter.fillPath(pill,edge);
+}
+
+class OutlinedButton final : public QPushButton {
+public:
+    OutlinedButton() { setProperty("outlined",true); }
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        const int fill = !isEnabled() ? 8 : isDown() ? 36 : underMouse() ? 25 : 14;
+        paintDashboardPill(this,fill,isEnabled() && hasFocus());
+        QPushButton::paintEvent(event);
+    }
+};
+
+class ManageFrame final : public QFrame {
+protected:
+    void paintEvent(QPaintEvent *) override { paintDashboardPill(this,14); }
+};
+
+// A native progress control preserves range, accessibility and tooltips.
+// Paint both ends explicitly, even for fills narrower than the 7 px track.
+class DashboardStorageBar final : public QProgressBar {
+public:
+    void setUsage(int amount, const QColor &tone) {
+        if (tone_ != tone) {
+            tone_ = tone;
+            update();
+        }
+        setValue(amount);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const QRectF track(rect());
+        const qreal radius = track.height()/2.;
+        p.setBrush(GraphiteAppearance::current().light() ? QColor(29,53,79,38) : QColor(255,255,255,38));
+        p.drawRoundedRect(track,radius,radius);
+        if (value() <= minimum() || maximum() <= minimum()) return;
+        const qreal length = track.width() * (value()-minimum()) / (maximum()-minimum());
+        const qreal x = (layoutDirection()==Qt::RightToLeft) != invertedAppearance()
+                      ? track.width()-length : 0.;
+        p.setBrush(GraphiteAppearance::color(tone_));
+        p.drawRoundedRect(QRectF(x,0,length,track.height()),qMin(radius,length/2.),radius);
+    }
+private:
+    QColor tone_ = QColor("#89e2cc");
+};
+
+class GraphiteRing final : public QWidget {
+public:
+    GraphiteRing() { setFixedSize(52,52); }
+    void showStatus(const QString &symbol, const QColor &tone, int percent) {
+        if(icon_==symbol && color_==tone && percent_==percent)return;
+        if (icon_!=symbol && isVisible() && QApplication::isEffectEnabled(Qt::UI_AnimateCombo)) {
+            if (!fade_) {
+                fade_ = new QVariantAnimation(this);
+                fade_->setDuration(155);
+                fade_->setStartValue(.6);
+                fade_->setEndValue(1.);
+                connect(fade_,&QVariantAnimation::valueChanged,this,[this]{update();});
+            }
+            fade_->stop();
+            fade_->start();
+        }
+        icon_=symbol; color_=tone; percent_=percent;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF track(2,2,48,48);
+        p.setPen(QPen(GraphiteAppearance::current().light()?QColor(29,53,79,45):QColor(255,255,255,40),3));
+        p.drawEllipse(track);
+        if (percent_>=0 || icon_!="refresh") {
+            p.setPen(QPen(GraphiteAppearance::color(color_),3,Qt::SolidLine,Qt::RoundCap));
+            p.drawArc(track,90*16,percent_<0?360*16:-qRound(percent_*57.6));
+        }
+        if(fade_)p.setOpacity(fade_->currentValue().toReal());
+        glyph(icon_,color_).paint(&p,QRect(12,12,28,28));
+    }
+private:
+    QVariantAnimation *fade_ = nullptr;
+    QString icon_;
+    QColor color_;
+    int percent_=-1;
+};
+
 QSize GlassMainView::sizeHint() const
 {
-    if (!layout() || !body_scroll_) return QSize(510, 480);
-    const int width = qMax(510, layout()->totalMinimumSize().width());
-    const QMargins margins = layout()->contentsMargins();
-    const int contentWidth = qMax(1, (isVisible() ? this->width() : width) - margins.left() - margins.right());
-    const int height = margins.top() + margins.bottom() + layout()->spacing() +
-        layout()->itemAt(0)->widget()->sizeHint().height() + body_scroll_->preferredHeight(contentWidth);
-    return QSize(width, qMax(475, height));
+    return QSize(460,562);
 }
 
 bool GlassMainView::event(QEvent *event)
 {
     const bool handled = QWidget::event(event);
-    if (event->type() == QEvent::LayoutRequest && body_scroll_) {
-        const int height = sizeHint().height();
-        // Fit newly loaded dashboard content without changing its visual layout.
-        // Scroll only when the available screen height is insufficient.
-        QWidget *host = window();
-        QScreen *targetScreen = host->screen();
-
-        if (targetScreen && host->isVisible() &&
-            !host->isMaximized() && !host->isMinimized() &&
-            !host->isFullScreen()) {
-
-            const QRect work = targetScreen->availableGeometry();
-            const int targetHeight =
-                qMin(work.height(), qMax(host->minimumHeight(), height));
-
-            const bool needsGrowth = targetHeight > host->height();
-            const bool explicitFit = fit_after_toggle_;
-
-            if ((needsGrowth || explicitFit) &&
-                targetHeight != host->height()) {
-
-                host->resize(host->width(), targetHeight);
-                host->move(host->x(), qBound(
-                    work.top(),
-                    host->y(),
-                    qMax(work.top(), work.bottom() - host->height() + 1)));
-            }
-        }
-        fit_after_toggle_ = false;
-        preferred_height_ = height;
-    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    if (event->type()==QEvent::DevicePixelRatioChange && cloud_ && body_scroll_)
+        QTimer::singleShot(0,this,[this]{updateAccount();});
+#endif
+    // Keep disclosures and dynamic content inside the scroll area.
+#ifdef GRAPHITE_PREVIEW
+    if(!cloud_ && isWindow() && event->type()==QEvent::WindowStateChange && isMaximized())
+        setWindowState(windowState() & ~Qt::WindowMaximized);
+#endif
     return handled;
 }
 
 GlassMainView::GlassMainView(CloudView *cloud, QWidget *parent)
-    : QWidget(parent), cloud_(cloud), model_(cloud->reposTab()->libraryModel())
+    : QWidget(parent), cloud_(cloud), model_(cloud ? cloud->reposTab()->libraryModel() : nullptr)
 {
     setObjectName("glassDashboard");
+    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape),this);
+    connect(escape,&QShortcut::activated,this,[this]{window()->close();});
     const QString font_family = dashboardFontFamily();
-    setFont(QFont(font_family, 10));
+    setFont(QFont(font_family, 11));
     setAutoFillBackground(false);
     setAcceptDrops(true);
-    setMinimumSize(460, 475);
-    // Styles are local to this view. Existing settings and operation dialogs
-    // remain children of the original controllers, outside this style subtree.
-    setStyleSheet(QString(
-        "QWidget#glassDashboard, QWidget#glassDashboard QWidget{font-family:'%1'}"
-        "QPushButton{color:#edf1f7;background:rgba(146,167,194,30);font-size:13px;font-weight:500;"
-        "border:1px solid rgba(205,220,239,65);border-radius:9px;padding:0px 14px}"
-        "QPushButton:hover:enabled{background:rgba(162,184,210,48);border-color:rgba(220,233,250,110)}"
-        "QPushButton:pressed:enabled{background:rgba(99,122,151,65);border-color:#c6a17a}"
-        "QPushButton:focus{border-color:#ff9b32}"
-        "QPushButton:disabled{color:#788392;background:rgba(255,255,255,4);border-color:rgba(255,255,255,15)}"
-        "QPushButton[compact=\"true\"]{padding:0px}"
-        "QPushButton[primary=\"true\"]{background:#bf651b;color:#fff5eb;border-color:#ed9b4c}"
-        "QPushButton[primary=\"true\"]:hover:enabled{background:#d77924;border-color:#ffbb76}"
-        "QPushButton[primary=\"true\"]:pressed:enabled{background:#a75415;border-color:#ffc58b}"
-        "QPushButton[primary=\"true\"]:focus{border-color:#ffe0bd}"
-        "QPushButton[primary=\"true\"]:disabled{background:#4b3829;color:#968a7e;border-color:#65503e}"
-        "QToolTip{color:#eef1f6;background:#202633;border:1px solid #596475;padding:6px}"
-        "QComboBox{color:#e2e9f3;background:rgba(146,167,194,30);font-size:13px;"
-        "border:1px solid rgba(205,220,239,65);border-radius:8px;padding:4px 10px;min-height:24px}"
-        "QComboBox:hover{border-color:#8e9bad}QComboBox:focus{border-color:#ff9b32}"
-        "QComboBox:disabled{color:#788392;background:rgba(255,255,255,4);border-color:rgba(255,255,255,15)}"
-        "QComboBox QAbstractItemView{color:#eee;background:#222b39;selection-background-color:#465369}").arg(font_family));
-
+#ifndef GRAPHITE_PREVIEW
+    if (cloud_ && SecondaryTheme::enabled()) {
+        QSettings preferences;
+        SecondaryTheme::apply(GraphiteAppearance::read(preferences));
+    }
+#endif
+    setMinimumSize(0,0);
+    setStyleSheet(QStringLiteral(
+        "QWidget#glassDashboard QWidget{font-family:'%1'}"
+        "QPushButton,QToolButton,QComboBox{background:transparent;color:#eeeef1;"
+        "font-size:12px;border:1px solid transparent;border-radius:7px;padding:0 5px}"
+        "QToolButton::menu-indicator{image:none}"
+        "QPushButton:hover,QToolButton:hover,QComboBox:hover{background:rgba(255,255,255,32)}"
+        "QPushButton:pressed{background:rgba(255,255,255,42)}"
+        "QPushButton:focus,QToolButton:focus,QComboBox:focus{border-color:#89e2cc}"
+        "QPushButton:disabled,QComboBox:disabled{color:#94969e;background:rgba(255,255,255,9)}"
+        "QPushButton[outlined=true]{outline:none;background:transparent;border:1px solid transparent}"
+        "QPushButton[primary=true]{outline:none;border-radius:16px;background:#89e2cc;"
+        "color:#142627;font-weight:600;border:1px solid #89e2cc}"
+        "QPushButton[primary=true]:hover{background:#a1f2de}"
+        "QPushButton[primary=true]:pressed{background:#61cdb3}"
+        "QPushButton[primary=true]:focus{border:2px solid #142627}"
+        "QPushButton[primary=true]:disabled{background:rgba(255,255,255,8);color:#94969e;"
+        "border:1px solid rgba(255,255,255,17)}"
+        "QComboBox{font-size:14px;font-weight:600}"
+        "QComboBox QAbstractItemView{background:#26292f;color:#eeeef1;selection-background-color:#43535a}"
+        "QToolTip{background:#23262d;color:#eeeef1;border:1px solid #51545b;padding:6px}"
+        "QProgressBar{border:0;border-radius:2px;background:rgba(255,255,255,32)}"
+        "QProgressBar::chunk{background:#89e2cc;border-radius:2px}"
+        "QScrollBar:vertical{background:transparent;width:6px}"
+        "QScrollBar::handle:vertical{background:#62646a;border-radius:3px;min-height:25px}"
+        "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}"
+    ).arg(font_family));
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 10, 12, 10);
-    root->setSpacing(10);
-    auto *header = new Panel(Panel::Header);
-    auto *header_layout = new QVBoxLayout(header);
-    header_layout->setContentsMargins(12, 8, 12, 12);
-    header_layout->setSpacing(10);
-    auto *title = new QHBoxLayout;
-    auto *logo = new QLabel;
-    logo->setPixmap(QIcon(":/images/seafile.png").pixmap(32, 32));
-    title->addWidget(logo);
-    title->addWidget(label(getBrand(), 20, "#f2f3f6", true));
-    title->addStretch();
-    auto *captions = new QHBoxLayout;
-    captions->setSpacing(0);
-    captions->setContentsMargins(0, 0, 0, 0);
-    for (int k = 0; k < 3; ++k) {
-        auto *b = new CaptionButton(k, this);
-        captions->addWidget(b);
-        connect(b, &QAbstractButton::clicked, this, [this, k] {
-            if (k == 0) window()->showMinimized();
-            else if (k == 2) window()->close(); // MainWindow retains close-to-tray.
-            else if (window()->isMaximized()) window()->showNormal();
-            else window()->showMaximized();
-        });
-    }
-    title->addLayout(captions);
-    header_layout->addLayout(title);
-
-    auto *account = new QHBoxLayout;
-    account->setSpacing(8);
+    root->setContentsMargins(1,1,1,1);
+    root->setSpacing(0);
+    auto *header = new QWidget;
+    auto *account = new QHBoxLayout(header);
+    account->setContentsMargins(16,11,12,11);
+    account->setSpacing(2);
     avatar_ = new QToolButton;
-    avatar_->setFixedSize(62, 62);
-    avatar_->setIconSize(QSize(56, 56));
+    avatar_->setFixedSize(36,36);
+    avatar_->setIconSize(QSize(34,34));
+    avatar_->setStyleSheet("QToolButton{padding:0;border-radius:18px;background:#47535c;color:#ebf8fc;font-weight:600}");
     avatar_->setToolTip(tr("Accounts"));
-    avatar_->setAccessibleName(tr("Accounts"));
-    avatar_->setCursor(Qt::PointingHandCursor);
-    avatar_->setStyleSheet("QToolButton{background:#10141b;border:1px solid #69717e;"
-                          "border-radius:31px;padding:2px}QToolButton:hover{border-color:#b3bfce}"
-                          "QToolButton:pressed{background:#303947}QToolButton:focus{border-color:#ff9b32}"
-                          "QToolButton::menu-indicator{image:none}");
-    // Share the original menu, including account switching, login and settings.
-    avatar_->setMenu(cloud_->accountView()->mAccountBtn->menu());
-    avatar_->setPopupMode(QToolButton::InstantPopup);
+    avatar_->setAccessibleName(avatar_->toolTip());
     account->addWidget(avatar_);
+    account->addSpacing(7);
     auto *identity = new QVBoxLayout;
-    identity->setSpacing(3);
-    identity_ = boundedLabel(21, "#f5f5f7", true);
-    server_ = boundedLabel(13, "#c2cede");
-    connection_ = boundedLabel(12, "#b8c5d7");
-    for (auto *l : {identity_, server_, connection_}) identity->addWidget(l);
-    account->addLayout(identity, 1);
-    auto *settings = button(QString(), "settings");
-    settings->setToolTip(tr("Settings and glass appearance"));
-    settings->setAccessibleName(settings->toolTip());
-    pause_ = button(QString(), "pause");
-    refresh_ = button(QString(), "refresh");
-    refresh_->setToolTip(tr("Refresh libraries"));
-    refresh_->setAccessibleName(refresh_->toolTip());
-    for (auto *b : {settings, pause_, refresh_}) {
-        b->setFixedSize(38, 38);
-        b->setProperty("compact", true);
-        account->addWidget(b);
-    }
-    settings->setIcon(glyph("settings", QColor("#c7d0de")));
-    refresh_->setIcon(glyph("refresh", QColor("#c7d0de")));
-    header_layout->addLayout(account);
+    identity->setSpacing(0);
+    identity_ = boundedLabel(14,"#eeeef1",true);
+    identity->addWidget(identity_);
+    auto *serverLine = new QHBoxLayout;
+    serverLine->setSpacing(4);
+    connection_ = label({},10,"#89e2cc");
+    server_ = boundedLabel(11,"#b9bcc7");
+    serverLine->addWidget(connection_);
+    server_->setObjectName("accountServer");
+    serverLine->addWidget(server_,1);
+    identity->addLayout(serverLine);
+    account->addLayout(identity,1);
+    auto action = [](QPushButton *b,QString icon,QString name,int side=29) {
+        b->setIcon(glyph(icon,QColor("#c7cad3")));
+        b->setFixedSize(side,side);
+        b->setIconSize(QSize(15,15));
+        b->setToolTip(name);
+        b->setAccessibleName(name);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
+    // Refresh addresses the active account, independently of library selection.
+    refresh_ = new QAction(glyph("refresh",QColor("#c7cad3")),tr("Refresh account"),this);
+    refresh_->setObjectName("refreshAccount");
+    refresh_->setToolTip(tr("Refresh this account’s libraries, storage and recent activity"));
+    auto *refreshButton = action(new OutlinedButton,"refresh",tr("Refresh account"));
+    refreshButton->setObjectName("refreshAccountButton");
+    refreshButton->setStyleSheet("QPushButton{padding:0}");
+    refreshButton->setToolTip(refresh_->toolTip());
+    refreshButton->setEnabled(refresh_->isEnabled());
+    connect(refreshButton,&QPushButton::clicked,refresh_,&QAction::trigger);
+    connect(refresh_,&QAction::enabledChanged,refreshButton,&QWidget::setEnabled);
+    account->addWidget(refreshButton);
+    auto *settings = action(new QPushButton,"settings",tr("Settings and actions"));
+    settings->setObjectName("graphiteSettings");
+    account->addWidget(settings);
+    auto *close = new CaptionButton(2,this);
+    close->setFixedSize(29,29);
+    close->setObjectName("closeDashboard");
+    connect(close,&QAbstractButton::clicked,this,[this]{window()->close();});
+    account->addWidget(close);
     root->addWidget(header);
     body_scroll_ = new DashboardScrollArea;
-    root->addWidget(body_scroll_, 1);
+    root->addWidget(body_scroll_,1);
     auto *body = body_scroll_->bodyLayout();
-
-    auto *library = new Panel(Panel::Library);
-    auto *ll = new QVBoxLayout(library);
-    ll->setContentsMargins(1, 1, 1, 1);
-    ll->setSpacing(0);
-    auto *library_info = new QWidget;
-    auto *info_layout = new QVBoxLayout(library_info);
-    info_layout->setContentsMargins(12, 12, 12, 12);
-    info_layout->setSpacing(8);
-    auto *heading = new QHBoxLayout;
-    auto *layers = new IconWidget("layers", 24);
-    heading->addWidget(layers);
-    heading->addWidget(label(tr("Libraries"), 16, "#dce5f2", true));
-    heading->addStretch();
-    errors_ = button(QString(), "warning");
-    errors_->setFixedSize(32, 32);
-    errors_->setProperty("compact", true);
-    errors_->setIcon(glyph("warning", QColor("#a9bad0")));
-    errors_->setToolTip(tr("File synchronization errors"));
-    errors_->setAccessibleName(errors_->toolTip());
-    heading->addWidget(errors_);
-    // SEAFILE_WARNING_VISIBILITY_V1: hidden until a real sync error exists.
-    errors_->hide();
-    connect(errors_, &QPushButton::clicked, seafApplet->trayIcon(), &SeafileTrayIcon::showSyncErrorsDialog);
-    libraries_ = new QComboBox;
-    libraries_->setFixedWidth(160);
-    libraries_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    libraries_->setMinimumContentsLength(8);
-    libraries_->setAccessibleName(tr("Selected library"));
-    libraries_->setPlaceholderText(tr("No libraries available"));
-    heading->addWidget(libraries_);
-    info_layout->addLayout(heading);
-    auto *lr = new QHBoxLayout;
-    lr->setSpacing(10);
-    auto *folder = new IconWidget("folder", 26, QColor("#e8b783"));
-    lr->addWidget(folder);
-    library_name_ = boundedLabel(22, "#ffffff", true);
-    lr->addWidget(library_name_, 1);
-    library_size_ = label(QString::fromUtf8("—"), 14, "#c3cedf", true);
-    library_size_->setAccessibleName(tr("Library size"));
-    library_size_->setToolTip(tr("Server-reported total size of the selected library"));
-    library_size_->setFixedWidth(132);
-    library_size_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    lr->addWidget(library_size_);
-    library_status_ = label(QString(), 13, "#c6d1e1");
-    library_status_->setFixedWidth(160);
-    library_status_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    library_status_->setAlignment(Qt::AlignCenter);
-    manage_ = button(tr("Manage"), "manage");
-    manage_->setIcon(glyph("manage", QColor("#c7d0de")));
-    manage_->setMinimumHeight(32);
-    manage_->setIconSize(QSize(16, 16));
-    manage_->setFixedWidth(123);
-    manage_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    library_actions_ = button(QString(), "more");
-    library_actions_->setIcon(glyph("more", QColor("#c7d0de")));
-    library_actions_->setIconSize(QSize(16, 16));
-    library_actions_->setFixedSize(32, 32);
-    library_actions_->setProperty("compact", true);
-    library_actions_->setToolTip(tr("More library actions"));
-    library_actions_->setAccessibleName(library_actions_->toolTip());
-    auto *library_actions_layout = new QHBoxLayout;
-    library_actions_layout->setSpacing(5);
-    library_actions_layout->addWidget(manage_);
-    library_actions_layout->addWidget(library_actions_);
-    // A shared grid column keeps the action and passive status equally wide.
-    auto *detail_grid = new QGridLayout;
-    detail_grid->setContentsMargins(0, 0, 0, 0);
-    detail_grid->setHorizontalSpacing(10);
-    detail_grid->setVerticalSpacing(8);
-    detail_grid->setColumnStretch(0, 1);
-    detail_grid->setColumnStretch(1, 0);
-    detail_grid->addLayout(lr, 0, 0);
-    detail_grid->addLayout(library_actions_layout, 0, 1);
-    library_details_ = boundedLabel(14, "#c3cedf");
-    detail_grid->addWidget(library_details_, 1, 0);
-    detail_grid->addWidget(library_status_, 1, 1);
-    info_layout->addLayout(detail_grid);
-    library_path_ = boundedLabel(12, "#afbdd0");
-    library_path_->setAccessibleName(tr("Local synchronization path"));
-    library_path_->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
-    library_path_->setOpenExternalLinks(false);
-    library_path_->hide();
-    info_layout->addWidget(library_path_);
-    connect(library_path_, &QLabel::linkActivated, this, [this] {
-        const QString path = selectedLocalFolder();
-        if (!path.isEmpty())
-            openUrl(QUrl::fromLocalFile(path));
-    });
-    last_sync_ = boundedLabel(12, "#afbdd0");
-    info_layout->addWidget(last_sync_);
-    auto *storage = new CompactStorageRow;
-    storage_details_ = storage->details;
-    storage_percentage_ = storage->percentage;
-    storage_percentage_->installEventFilter(this);
-    storage_bar_ = storage->bar;
-    info_layout->addWidget(storage);
-    ll->addWidget(library_info);
-
-    auto *stats = new QWidget;
-    auto *sl = new QHBoxLayout(stats);
-    sl->setContentsMargins(12, 0, 12, 12);
-    sl->setSpacing(10);
-    const QStringList names{tr("Upload"), tr("Download")};
-    const QStringList icons{"up", "down"};
-    for (int i = 0; i < 2; ++i) {
-        auto *card = new Panel(Panel::Transfer);
-        auto *v = new QVBoxLayout(card);
-        v->setContentsMargins(10, 10, 10, 10);
-        v->setSpacing(6);
-        auto *caption_row = new QHBoxLayout;
-        auto *ic = new IconWidget(icons[i], 20);
-        caption_row->addWidget(ic);
-        caption_row->addWidget(label(names[i], 13, "#c4cede"));
-        caption_row->addStretch();
-        v->addLayout(caption_row);
-        auto *value = new MetricValueLabel;
-        if (i == 0) upload_ = value;
-        else download_ = value;
-        v->addWidget(value);
-        sl->addWidget(card, 1);
+    body->setSpacing(0);
+    // Four centered 438 px rules inside the 460 px window.
+    body->setContentsMargins(10,0,10,0);
+    auto section = [body](int top,int bottom,int inset=5) {
+        auto *separator = new QWidget;
+        separator->setObjectName("sectionDivider");
+        separator->setFixedHeight(1);
+        separator->setStyleSheet("background:rgba(255,255,255,27)");
+        body->addWidget(separator);
+        auto *group = new QVBoxLayout;
+        group->setContentsMargins(inset,top,inset,bottom);
+        group->setSpacing(0);
+        body->addLayout(group);
+        return group;
+    };
+    auto *status = section(11,11);
+    auto *hero = new QHBoxLayout;
+    hero->setSpacing(10);
+    ring_ = new GraphiteRing;
+    hero->addWidget(ring_);
+    auto *titles = new QVBoxLayout;
+    titles->setSpacing(0);
+    library_status_ = boundedLabel(18,"#eeeef1",true);
+    library_status_->setObjectName("statusTitle");
+    last_sync_ = boundedLabel(11,"#b6bac5");
+    titles->addWidget(library_status_);
+    titles->addWidget(last_sync_);
+    // Notices and last-sync information share one baseline, never an extra row.
+    notice_ = boundedLabel(11,"#ffca87");
+    notice_->hide();
+    titles->addWidget(notice_);
+    titles->addWidget(label(tr("All accounts"),11,"#a7b4c8"));
+    hero->addLayout(titles,1);
+    pause_ = action(new OutlinedButton,"pause",tr("Pause automatic sync"),42);
+    pause_->setObjectName("pauseButton");
+    pause_->setStyleSheet("QPushButton{padding:0}");
+    pause_->setIconSize(QSize(27,27));
+    hero->addWidget(pause_);
+    status->addLayout(hero);
+    progress_ = new QProgressBar;
+    progress_->setObjectName("transferBlocks");
+    progress_->setRange(0,100);
+    progress_->setTextVisible(false);
+    progress_->setFixedHeight(3);
+    progress_->setAccessibleName(tr("Selected library transfer progress"));
+    // Unknown or inactive progress remains invisible. Keep its layout slot
+    // including the gaps on either side, so the sections never jump.
+    auto reserveSlot = [](QWidget *widget) {
+        QSizePolicy policy = widget->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        widget->setSizePolicy(policy);
+    };
+    reserveSlot(progress_);
+    progress_->hide();
+    status->addSpacing(4);
+    status->addWidget(progress_);
+    status->addSpacing(4);
+    auto *rates = new QHBoxLayout;
+    rates->setSpacing(6);
+    for (int i=0; i<2; ++i) {
+        auto *block = new QFrame;
+        block->setObjectName(i?"downloadBlock":"uploadBlock");
+        block->setFixedHeight(36);
+        block->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        block->setStyleSheet("QFrame#uploadBlock,QFrame#downloadBlock{"
+                             "background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,30);border-radius:10px}");
+        auto *rate = new QHBoxLayout(block);
+        rate->setContentsMargins(8,0,8,0);
+        rate->setSpacing(6);
+        rate->addWidget(new IconWidget(i?"down":"up",14,QColor("#89e2cc")));
+        auto *caption = boundedLabel(11,"#bec1cc");
+        setDetail(caption,i?tr("Download"):tr("Upload"));
+        rate->addWidget(caption,1);
+        auto *value = label("—",14,"#eeeef1",true);
+        value->setMinimumWidth(66);
+        value->setMaximumWidth(93);
+        value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        value->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        value->setObjectName(i?"downloadRate":"uploadRate");
+        value->setAccessibleName(i?tr("Download rate"):tr("Upload rate"));
+        value->setToolTip(i?tr("Download across all accounts"):tr("Upload across all accounts"));
+        (i?download_:upload_) = value;
+        rate->addWidget(value,1);
+        rates->addWidget(block,1);
     }
-    upload_->setToolTip(tr("Current daemon upload rate, across all accounts"));
-    download_->setToolTip(tr("Current daemon download rate, across all accounts"));
-    ll->addWidget(stats);
-    body->addWidget(library);
+    status->addLayout(rates);
 
-    auto *files = new Panel(Panel::Recent);
-    auto *fl = new QVBoxLayout(files);
-    fl->setContentsMargins(12, 10, 12, 12);
-    fl->setSpacing(10);
-    activity_ = new ServerActivityView(files);
-    fl->addWidget(activity_);
-    body->addWidget(files);
-    connect(activity_->collapseButton(), &QToolButton::toggled, this, [this] {
-        fit_after_toggle_ = preferred_height_ > 0 && window()->height() == preferred_height_;
-        updateGeometry();
-    });
+    auto *libraryGroup = section(11,10);
+    auto *library = new QHBoxLayout;
+    library->setSpacing(5);
+    library->addWidget(new IconWidget("folder",20,QColor("#89e2cc")));
+    auto *selection = new QVBoxLayout;
+    selection->setSpacing(0);
+    libraries_ = new LibrarySelector;
+    libraries_->setMinimumWidth(0);
+    libraries_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    libraries_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    libraries_->setFixedHeight(23);
+    libraries_->setAccessibleName(tr("Selected library"));
+    libraries_->setPlaceholderText(tr("No libraries"));
+    selection->addWidget(libraries_);
+    auto *path = new QHBoxLayout;
+    path->setContentsMargins(3,0,0,0);
+    path->setSpacing(4);
+    library_path_ = new LibraryPath;
+    path->addWidget(library_path_);
+    reserveSlot(library_path_);
+    path->addStretch();
+    selection->addLayout(path);
+    library->addLayout(selection,1);
+
+    // A single surface owns the outline. The two native actions keep their
+    // keyboard stops, enabled states and separate command handlers.
+    auto *manageSplit = new ManageFrame;
+    manageSplit->setObjectName("manageSplit");
+    manageSplit->setFixedHeight(34);
+    manageSplit->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
+    manageSplit->setStyleSheet(
+        "QFrame#manageSplit{border:1px solid transparent;background:transparent}"
+        "QFrame#manageSplit QPushButton{outline:none;background:transparent;border:0;padding:0;border-radius:16px}"
+        "QFrame#manageSplit QPushButton:hover{background:rgba(255,255,255,13)}"
+        "QFrame#manageSplit QPushButton:focus{background:rgba(255,255,255,27);color:#89e2cc}"
+        "QFrame#manageSplit QPushButton:pressed{background:rgba(255,255,255,32)}"
+        "QFrame#manageSplit QPushButton:disabled{background:transparent;color:#94969e}"
+        "QFrame#manageSplit QPushButton#manageLibrary{padding:0 6px;border-top-right-radius:0;border-bottom-right-radius:0}"
+        "QFrame#manageSplit QPushButton[menuHalf=true]{border-top-left-radius:0;border-bottom-left-radius:0}");
+    auto *split = new QHBoxLayout(manageSplit);
+    split->setContentsMargins(0,0,0,0);
+    split->setSpacing(0);
+    manage_ = new QPushButton(glyph("manage",QColor("#eeeef1")),tr("Manage"));
+    manage_->setObjectName("manageLibrary");
+    manage_->setFixedHeight(32);
+    manage_->setIconSize(QSize(15,15));
+    manage_->setFocusPolicy(Qt::TabFocus);
+    manage_->setCursor(Qt::PointingHandCursor);
+    split->addWidget(manage_);
+    auto *splitMark = new QWidget;
+    splitMark->setFixedSize(1,14);
+    splitMark->setStyleSheet("background:rgba(255,255,255,47)");
+    split->addWidget(splitMark,0,Qt::AlignVCenter);
+    library_actions_ = action(new QPushButton,"chevron",tr("Library actions and manual synchronization"));
+    library_actions_->setProperty("menuHalf",true);
+    library_actions_->setFixedSize(25,32);
+    library_actions_->setFocusPolicy(Qt::TabFocus);
+    split->addWidget(library_actions_);
+    library->addWidget(manageSplit);
+    libraryGroup->addLayout(library);
+    library_info_ = new QWidget;
+    auto *detailLayout = new QVBoxLayout(library_info_);
+    detailLayout->setSpacing(2);
+    detailLayout->setContentsMargins(30,3,0,0);
+    library_name_ = boundedLabel(12,"#eeeef1",true);
+    library_details_ = boundedLabel(11,"#b9bcc7");
+    auto *info = new QHBoxLayout;
+    library_size_ = label("—",11,"#b9bcc7");
+    library_size_->setObjectName("librarySize");
+    library_size_->setAccessibleName(tr("Library size"));
+    library_size_->setToolTip(tr("Total server size of this library"));
+    info->addWidget(library_name_,1);
+    info->addWidget(library_size_);
+    detailLayout->addLayout(info);
+    detailLayout->addWidget(library_details_);
+    library_info_->hide();
+    libraryGroup->addWidget(library_info_);
+    libraryGroup->addSpacing(11);
+    storage_mode_ = boundedLabel(11,"#a7b4c8");
+    storage_mode_->setObjectName("storageMode");
+    libraryGroup->addWidget(storage_mode_);
+    auto *storage = new QHBoxLayout;
+    storage->setSpacing(3);
+    storage_details_ = label({},18,"#eeeef1",true);
+    storage_details_->setObjectName("storageUsed");
+    storage_total_ = boundedLabel(11,"#bec1cc");
+    storage_total_->setContentsMargins(0,5,0,0);
+    storage_percentage_ = label({},18,"#89e2cc",true);
+    storage_percentage_->setObjectName("storagePercentage");
+    storage_percentage_->installEventFilter(this);
+    storage->addWidget(storage_details_);
+    storage->addWidget(storage_total_,1);
+    storage_percentage_->setMaximumWidth(185);
+    storage->addWidget(storage_percentage_);
+    storage_picker_ = new QToolButton;
+    storage_picker_->setIcon(glyph("chevron",QColor("#89e2cc")));
+    storage_picker_->setIconSize(QSize(14,14));
+    storage_picker_->setFixedSize(18,20);
+    storage_picker_->setStyleSheet("QToolButton{padding:0;border-radius:5px;color:#89e2cc}");
+    storage_picker_->setAccessibleName(tr("Storage capacity"));
+    storage_picker_->setToolTip(tr("Automatic or manual capacity"));
+    storage_picker_->setCursor(Qt::PointingHandCursor);
+    connect(storage_picker_, &QToolButton::clicked, this, &GlassMainView::showStorageMenu);
+    reserveSlot(storage_picker_);
+    storage->addWidget(storage_picker_);
+    connect(settings, &QPushButton::clicked, this, &GlassMainView::showSettingsMenu);
+    libraryGroup->addLayout(storage);
+    libraryGroup->addSpacing(3);
+    storage_bar_ = new DashboardStorageBar;
+    storage_bar_->setStyleSheet("QProgressBar{border:0;background:transparent}");
+    storage_bar_->setObjectName("accountUsage");
+    storage_bar_->setRange(0,1000);
+    storage_bar_->setFixedHeight(7);
+    reserveSlot(storage_bar_);
+    storage_bar_->setTextVisible(false);
+    storage_bar_->setAccessibleName(tr("Account storage usage"));
+    libraryGroup->addWidget(storage_bar_);
+    libraryGroup->addSpacing(3);
+    storage_free_ = boundedLabel(11,"#bec1cc");
+    storage_free_->setObjectName("storageFree");
+    storage_free_->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    reserveSlot(storage_free_);
+    libraryGroup->addWidget(storage_free_);
+
+    // Redistribute the existing activity padding across the three taller rows.
+    auto *middle = section(5,1);
+    if(cloud_){
+        activity_ = new ServerActivityView;
+        middle->addWidget(activity_);
+        connect(activity_->collapseButton(),&QToolButton::toggled,this,[this](bool expanded){
+            setProperty("recentCollapsed", !expanded);
+            updateGeometry();
+        });
+    }
+    auto *bottom = section(9,8,2);
+    bottom->setSpacing(6);
     auto *actions = new QHBoxLayout;
-    actions->setSpacing(10);
-    open_ = button(tr("Open folder"), "folder");
-    sync_ = button(tr("Create library"), "folder");
-    sync_->setProperty("primary", true);
-    sync_->setIcon(glyph("folder", QColor("#fff2e5")));
-    sync_->setToolTip(tr("Create a server library from a local folder"));
-    actions->addWidget(open_);
-    actions->addWidget(sync_);
-    body->addLayout(actions);
-    auto *drop = new QWidget;
-    drop->setObjectName("folderDropTarget");
-    drop->setMinimumHeight(42);
-    drop->setAttribute(Qt::WA_StyledBackground);
-    drop->setStyleSheet("QWidget#folderDropTarget{border:1px dashed #657183;border-radius:10px;background:transparent}");
-    auto *drop_layout = new QHBoxLayout(drop);
-    drop_layout->setContentsMargins(14, 8, 14, 8);
-    drop_layout->setSpacing(8);
-    drop_layout->addStretch();
-    drop_layout->addWidget(new IconWidget("plus", 18, QColor("#b6c0d0")));
-    drop_layout->addWidget(label(tr("Drop a local folder here to create a library"), 13, "#b6c0d0"));
-    drop_layout->addStretch();
-    body->addWidget(drop);
-    notice_ = label(QString(), 11, "#c6ad8e");
-    notice_->setWordWrap(true);
-    body->addWidget(notice_);
-    material_label_ = label(tr("Version %1 (digART Edition)").arg(STRINGIZE(SEAFILE_CLIENT_VERSION)), 10, "#9cabc0");
-    body->addWidget(material_label_);
+    actions->setSpacing(7);
+    open_ = new QPushButton(glyph("folder",QColor("#142627")),tr("Open folder"));
+    open_->setObjectName("openFolderButton");
+    open_->setProperty("primary",true);
+    sync_ = new OutlinedButton;
+    sync_->setIcon(glyph("plus",QColor("#eeeef1")));
+    sync_->setText(tr("Create library"));
+    sync_->setObjectName("createLibrary");
+    sync_->setToolTip(tr("Choose or drop a local folder here to create a library"));
+
+    for(auto *b:{open_,sync_}){
+        b->setStyleSheet("QPushButton{font-size:13px}");
+        b->setFixedHeight(32);
+        b->setIconSize(QSize(15,15));
+        b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        actions->addWidget(b,1);
+    }
+    errors_ = action(new OutlinedButton,"warning",tr("Sync issues"),32);
+    errors_->setFixedWidth(72);
+    errors_->setText(tr("Issues"));
+    errors_->setObjectName("syncIssues");
+    actions->addWidget(errors_);
+    bottom->addLayout(actions);
+    auto *version = label(QStringLiteral("Seafile %1 · digART Mod " DIGART_MOD_VERSION)
+        .arg(QStringLiteral(STRINGIZE(SEAFILE_CLIENT_VERSION))),10,"#a7b4c8");
+    version->setObjectName("graphiteVersion");
+    version->setFont(dashboardSecondaryFont(version->font()));
+    version->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    auto *opacity = new QGraphicsOpacityEffect(version);
+    opacity->setOpacity(.70);
+    version->setGraphicsEffect(opacity);
+    auto *footer = new QHBoxLayout;
+    footer->setContentsMargins(3,0,0,0);
+    footer->addWidget(version);
+    bottom->addLayout(footer);
+
+#ifdef GRAPHITE_PREVIEW
+    if (!cloud_) {
+        setAcceptDrops(false);
+        initPreview(middle);
+        return;
+    }
+#endif
+    avatar_->setMenu(cloud_->accountView()->mAccountBtn->menu());
+    avatar_->setPopupMode(QToolButton::InstantPopup);
+    connect(library_path_,&QLabel::linkActivated,this,[this]{
+        const QString path=selectedLocalFolder();
+        if(!path.isEmpty())openUrl(QUrl::fromLocalFile(path));
+    });
+    connect(errors_,&QPushButton::clicked,seafApplet->trayIcon(),&SeafileTrayIcon::showIssues);
 
     rates_timer_ = new QTimer(this);
     rates_timer_->setInterval(1000);
@@ -672,15 +936,19 @@ GlassMainView::GlassMainView(CloudView *cloud, QWidget *parent)
     connect(seafApplet->settingsManager(), &SettingsManager::autoSyncChanged,
             this, [this] { updatePauseButton(); queueLibraryUpdate(); });
     connect(RepoService::instance(), &RepoService::refreshSuccess, this, [this] {
+        library_check_.start();
+        refresh_failed_ = false;
         libraries_ready_ = seafApplet->accountManager()->currentAccount().isValid();
         cached_libraries_ = false;
-        notice_->clear();
+        setNotice({});
         queueLibraryUpdate();
     });
     connect(RepoService::instance(), &RepoService::refreshFailed, this, [this](const ApiError&) {
+        library_check_.start();
+        refresh_failed_ = true;
         cached_libraries_ = libraries_ready_;
-        notice_->setText(libraries_ready_ ? tr("Refresh failed; showing the last library snapshot.")
-                                        : tr("Could not load libraries. Use Refresh to retry."));
+        setNotice(libraries_ready_ ? tr("Refresh failed · showing cached libraries")
+                                        : tr("Could not load libraries. Try Refresh."));
         queueLibraryUpdate();
     });
     connect(seafApplet->daemonManager(), &DaemonManager::daemonDead, this, [this] {
@@ -689,9 +957,8 @@ GlassMainView::GlassMainView(CloudView *cloud, QWidget *parent)
     connect(seafApplet->daemonManager(), &DaemonManager::daemonRestarted, this, [this] {
         daemon_available_ = true; updateAccount(); updateRates(); queueLibraryUpdate();
     });
-    connect(settings, &QPushButton::clicked, this, &GlassMainView::showSettingsMenu);
-    connect(refresh_, &QPushButton::clicked, this, [this] {
-        notice_->setText(tr("Refreshing libraries..."));
+    connect(refresh_, &QAction::triggered, this, [this] {
+        setNotice(tr("Refreshing libraries..."));
         cloud_->reposTab()->refresh();
         AccountInfoService::instance()->refresh();
         activity_->refresh(true);
@@ -700,7 +967,7 @@ GlassMainView::GlassMainView(CloudView *cloud, QWidget *parent)
         const bool previous = seafApplet->settingsManager()->autoSync();
         seafApplet->settingsManager()->setAutoSync(!previous);
         if (seafApplet->settingsManager()->autoSync() == previous)
-            notice_->setText(tr("Could not change automatic sync. Check the daemon status."));
+            setNotice(tr("Check the daemon to change sync."));
         updatePauseButton();
         queueLibraryUpdate();
     });
@@ -716,7 +983,7 @@ GlassMainView::GlassMainView(CloudView *cloud, QWidget *parent)
         if (!selectedLibrary()) return;
         if (!cloud_->reposTab()->showLibraryMenu(libraries_->currentData().toString(),
                 library_actions_->mapToGlobal(QPoint(0, library_actions_->height()))))
-            notice_->setText(tr("Library information changed. Refresh and try again."));
+            setNotice(tr("Library changed. Try Refresh."));
     });
     connect(open_, &QPushButton::clicked, this, [this] {
         const QString path = selectedLocalFolder();
@@ -729,9 +996,22 @@ GlassMainView::GlassMainView(CloudView *cloud, QWidget *parent)
     updatePauseButton();
 }
 
+void GlassMainView::setLibraryPath(const QString &path, bool active)
+{
+    static_cast<LibraryPath*>(library_path_)->setPath(path,active);
+}
+
+void GlassMainView::setNotice(const QString &text)
+{
+    setDetail(notice_,text);
+    last_sync_->setVisible(text.isEmpty());
+    notice_->setVisible(!text.isEmpty());
+}
+
 void GlassMainView::resetLibraries()
 {
     selected_library_id_.clear();
+    library_check_.invalidate();
     libraries_ready_ = false;
     cached_libraries_ = false;
     library_indexes_.clear();
@@ -739,7 +1019,7 @@ void GlassMainView::resetLibraries()
         const QSignalBlocker blocker(libraries_);
         libraries_->clear();
     }
-    notice_->setText(tr("Waiting for library information..."));
+    setNotice(tr("Waiting for library information..."));
     updateLibraries();
 }
 
@@ -877,22 +1157,24 @@ void GlassMainView::updateLibraries()
     libraries_->setEnabled(!indexes.isEmpty());
     model_->setDashboardRepository(selected);
     const RepoItem *item = selectedLibrary();
-    library_status_->setVisible(item != nullptr);
+    block_progress_ = -1;
+    last_synchronized_ = 0;
     manage_->setEnabled(daemon_available_ && seafApplet->accountManager()->currentAccount().isValid());
     library_actions_->setEnabled(item != nullptr);
     const QString worktree = QDir::toNativeSeparators(configuredLocalFolder());
-    const bool canOpenFolder = !selectedLocalFolder().isEmpty();
+    const QFileInfo localFolder(worktree);
+    const bool canOpenFolder = item && (!item->localRepo().isValid() || !item->localRepo().worktree_invalid)
+        && !worktree.isEmpty() && localFolder.isDir() && localFolder.isReadable();
     open_->setEnabled(canOpenFolder);
-    library_path_->setVisible(!worktree.isEmpty());
-    library_path_->setTextFormat(canOpenFolder ? Qt::RichText : Qt::PlainText);
-    library_path_->setText(canOpenFolder
-        ? QStringLiteral("<a href=\"local-folder\" style=\"color:#afbdd0;\">%1</a>").arg(worktree.toHtmlEscaped())
-        : worktree);
-    library_path_->setToolTip(worktree);
-    library_path_->setFocusPolicy(canOpenFolder ? Qt::StrongFocus : Qt::NoFocus);
+    setLibraryPath(worktree,canOpenFolder);
+    libraries_->setToolTip(libraries_->currentText());
     if (!item) {
         setDetail(library_name_, libraries_ready_ ? tr("No libraries") : tr("Libraries unavailable"));
-        library_status_->clear();
+        library_state_ = library_name_->text();
+        library_tone_.clear();
+        library_status_->setToolTip({});
+        last_sync_->setToolTip({});
+        updateHero();
         setDetail(library_details_, seafApplet->accountManager()->currentAccount().isValid()
                   ? (libraries_ready_ ? tr("No libraries available for this account") : tr("Waiting for a successful library refresh"))
                   : tr("Sign in using the account menu"));
@@ -916,7 +1198,7 @@ void GlassMainView::updateLibraries()
         bool offline = !QFileInfo(selectiveRoot).isDir();
         bool paused = !seafApplet->settingsManager()->autoSync();
         bool syncing = false;
-        bool error = false;
+        bool error = false, reviewFolders = false;
         int active = 0;
         int done = 0;
         for (const RepoItem* child : subfolders) {
@@ -935,16 +1217,25 @@ void GlassMainView::updateLibraries()
                 syncing |= childLocal.sync_state == LocalRepo::SYNC_STATE_ING ||
                            childLocal.sync_state == LocalRepo::SYNC_STATE_INIT;
                 done += childLocal.sync_state == LocalRepo::SYNC_STATE_DONE;
+                if(childLocal.sync_state==LocalRepo::SYNC_STATE_DONE &&
+                   (GraphiteIssues::taskReport(childLocal.sync_error_code) ||
+                    LastSyncError::instance()->getRepoSyncError(childLocal.id)>=0)) {
+                    reviewFolders=true;
+                    if(selectiveError.isEmpty())selectiveError=tr("A selected folder has a sync report. Open Issues for details.");
+                }
                 lastSynchronized = qMax(lastSynchronized, childLocal.last_sync_time);
-                if (childLocal.sync_state == LocalRepo::SYNC_STATE_ERROR) {
+                if (seafApplet->trayIcon()->pendingFor(childLocal.id)) {
+                    error = true;
+                    selectiveError = tr("Incoming update pending. Open Issues for details.");
+                } else if (childLocal.sync_state == LocalRepo::SYNC_STATE_ERROR) {
                     error = true;
                     if (selectiveError.isEmpty())
-                        selectiveError = childLocal.sync_error_str;
+                        selectiveError = GraphiteIssues::reason(childLocal.sync_error_code);
                 }
             } else if (task.state == "error") {
                 error = true;
                 if (selectiveError.isEmpty())
-                    selectiveError = task.error_str;
+                    selectiveError = GraphiteIssues::reason(task.error_code);
             } else if (queued) {
                 syncing = true;
             }
@@ -963,6 +1254,9 @@ void GlassMainView::updateLibraries()
         } else if (paused) {
             state = tr("Folders paused");
             color = "#e8b45e";
+        } else if (reviewFolders) {
+            state=tr("Review sync reports");
+            color="#ff8078";
         } else if (active == done) {
             state = active == 1 ? tr("Selective sync \u00B7 1 folder") : tr("Selective sync \u00B7 %1 folders").arg(active);
             color = "#7ad694";
@@ -971,11 +1265,15 @@ void GlassMainView::updateLibraries()
         }
     }
     else if (local.isValid()) {
-        if (!seafApplet->settingsManager()->autoSync() || !local.auto_sync) state = tr("Paused");
-        else if (local.sync_state == LocalRepo::SYNC_STATE_ERROR) state = tr("Sync error");
+        if (seafApplet->trayIcon()->pendingFor(local.id)) state = tr("Incoming update pending");
+        else if (!seafApplet->settingsManager()->autoSync() || !local.auto_sync) state = tr("Paused");
+        else if (local.sync_state == LocalRepo::SYNC_STATE_ERROR)
+            state = GraphiteIssues::inaccessible(local.sync_error_code)?tr("Access problem"):
+                GraphiteIssues::isConflict(local.sync_error_code)?tr("File conflict"):GraphiteIssues::category(local.sync_error_code);
         else if (local.sync_state == LocalRepo::SYNC_STATE_DONE) state = tr("Synchronized");
         else { state = local.sync_state_str.isEmpty() ? tr("Status unavailable") : local.sync_state_str; }
         if (local.worktree_invalid) state = tr("Folder unavailable");
+        else if (seafApplet->trayIcon()->pendingFor(local.id)) color = "#ff8078";
         else if (local.sync_state == LocalRepo::SYNC_STATE_DONE && seafApplet->settingsManager()->autoSync() && local.auto_sync) color = "#7ad694";
         else if (local.sync_state == LocalRepo::SYNC_STATE_ERROR) color = "#ff8078";
     } else if (item->cloneTask().isValid() && item->cloneTask().isDisplayable()) {
@@ -985,13 +1283,24 @@ void GlassMainView::updateLibraries()
     } else state = tr("Not synced locally");
     // Capitalize presentation text without changing the model's translated state.
     if (!state.isEmpty()) state[0] = state.at(0).toUpper();
-    library_status_->setText(state);
+    library_state_ = state;
+    library_tone_ = color;
+    if (!cached_libraries_ && daemon_available_ && seafApplet->settingsManager()->autoSync()) {
+        if (local.isValid() && local.auto_sync && !local.worktree_invalid &&
+            local.sync_state == LocalRepo::SYNC_STATE_ING && local.has_data_transfer && local.rt_state == "data")
+            block_progress_ = local.transfer_percentage;
+        else if (!local.isValid() && item->cloneTask().isValid()) {
+            const auto &task = item->cloneTask();
+            if (task.state == "fetch" && task.rt_state == "data" && task.block_total>0 &&
+                task.block_done>=0 && task.block_done<=task.block_total) {
+                block_progress_ = int(100.0*double(task.block_done)/double(task.block_total));
+                library_state_ = tr("Downloading");
+            }
+        }
+    }
     library_status_->setToolTip(!selectiveError.isEmpty() ? selectiveError :
-        local.isValid() && !local.sync_error_str.isEmpty() ? local.sync_error_str :
-        item->cloneTask().isValid() && !item->cloneTask().error_str.isEmpty() ? item->cloneTask().error_str : state);
-    library_status_->setStyleSheet(QString("color:%1;font-size:13px;font-weight:500;"
-        "background:rgba(9,17,28,36);border:1px solid rgba(192,211,235,46);"
-        "border-radius:7px;padding:3px 8px").arg(color));
+        local.isValid() && local.sync_state==LocalRepo::SYNC_STATE_ERROR ? GraphiteIssues::reason(local.sync_error_code) :
+        item->cloneTask().isValid() && item->cloneTask().state=="error" ? GraphiteIssues::reason(item->cloneTask().error_code) : state);
     QStringList metadata;
     if (!selectiveRoot.isEmpty() && !worktree.isEmpty() && !(item->cloneTask().isValid() && item->cloneTask().isDisplayable())) metadata << tr("Selected folders only");
     if (repo.isSharedRepo()) metadata << tr("Shared with me");
@@ -1003,11 +1312,12 @@ void GlassMainView::updateLibraries()
     else if (shared && repo.permission == "rw") metadata << tr("Read / write");
     else if (shared && !repo.permission.isEmpty()) metadata << tr("Permission: %1").arg(repo.permission);
     setDetail(library_details_, metadata.join("  |  "));
-    setDetail(last_sync_, lastSynchronized > 0
+    last_synchronized_ = lastSynchronized;
+    setDetail(last_sync_, block_progress_ >= 0 ? tr("%1% of transfer blocks").arg(block_progress_) : lastSynchronized > 0
               ? tr("Last synchronized %1").arg(translateCommitTime(lastSynchronized))
               : tr("No local synchronization time available"));
-    library_size_->setText(repo.size >= 0 ? tr("Library size %1").arg(readableFileSize(repo.size))
-                                         : QString::fromUtf8("—"));
+    updateHero();
+    library_size_->setText(tr("Library size · %1").arg(dashboardBytes(repo.size)));
 }
 
 void GlassMainView::updateAccount()
@@ -1020,11 +1330,28 @@ void GlassMainView::updateAccount()
     setDetail(server_, account.serverUrl.host());
     // Show the clean hostname; retain the complete server path/port in its tooltip.
     server_->setToolTip(account.serverUrl.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment));
-    const QIcon avatar = !account.isValid() || account.username.isEmpty() ? QIcon(":/images/account.png")
+    const QString scope = account.isValid() ? AccountScope::identity(account) : QString();
+    if (avatar_scope_ != scope) {
+        avatar_scope_ = scope;
+        local_avatar_ = scope.isEmpty() ? QByteArray() : QSettings().value("Graphite/photo/"+scope).toByteArray();
+    }
+    QPixmap photo;
+    if(!local_avatar_.isEmpty()) photo.loadFromData(local_avatar_,"PNG");
+    const QIcon avatar = !photo.isNull() ? QIcon(photo) : !account.isValid() || account.username.isEmpty() ? QIcon(":/images/account.png")
         : QIcon(QPixmap::fromImage(AvatarService::instance()->getAvatar(account.username)));
+    setAvatar(avatar);
+    updateConnection();
+    sync_->setEnabled(account.isValid() && daemon_available_ && !account.hasDisableSyncWithAnyFolder());
+    refresh_->setEnabled(account.isValid() && daemon_available_);
+    updatePauseButton();
+}
+
+void GlassMainView::setAvatar(const QIcon &avatar)
+{
     // Keep the approved circular avatar, including at fractional/high DPI.
     const qreal ratio = devicePixelRatioF();
-    const int pixels = qCeil(56 * ratio);
+    const int side = avatar_->iconSize().width();
+    const int pixels = qCeil(side * ratio);
     QPixmap rounded(pixels, pixels);
     rounded.setDevicePixelRatio(ratio);
     rounded.fill(Qt::transparent);
@@ -1032,15 +1359,11 @@ void GlassMainView::updateAccount()
         QPainter painter(&rounded);
         painter.setRenderHint(QPainter::Antialiasing);
         QPainterPath clip;
-        clip.addEllipse(QRectF(0, 0, 56, 56));
+        clip.addEllipse(QRectF(0, 0, side, side));
         painter.setClipPath(clip);
-        painter.drawPixmap(QRect(0, 0, 56, 56), avatar.pixmap(QSize(pixels, pixels)));
+        painter.drawPixmap(QRect(0, 0, side, side), avatar.pixmap(QSize(pixels, pixels)));
     }
     avatar_->setIcon(QIcon(rounded));
-    updateConnection();
-    sync_->setEnabled(account.isValid() && daemon_available_ && !account.hasDisableSyncWithAnyFolder());
-    refresh_->setEnabled(account.isValid() && daemon_available_);
-    updatePauseButton();
 }
 
 void GlassMainView::updateConnection()
@@ -1056,10 +1379,13 @@ void GlassMainView::updateConnection()
     case ConnectionState::AuthenticationRequired: status = tr("Authentication required"); color = "#ffb36d"; break;
     case ConnectionState::Unknown: break;
     }
-    connection_->setText(status);
+    connection_->setText(status.isEmpty()?QString():QStringLiteral("●"));
+    connection_->setAccessibleName(status);
     connection_->setToolTip(status.isEmpty() ? QString() : tr("%1 — based on recent API requests for this account; no additional network probe.").arg(status));
+    connection_->setProperty("phase",int(ConnectionState::instance()->state(account)));
     connection_->setVisible(!status.isEmpty());
-    connection_->setStyleSheet(QString("color:%1;font-size:12px;font-weight:500;background:transparent").arg(color));
+    SecondaryTheme::localStyle(connection_,QString("color:%1;font-size:10px;font-weight:500;background:transparent").arg(color));
+    updateHero();
     updateStorage();
 }
 
@@ -1111,8 +1437,9 @@ qint64 parseCapacityText(const QString &text)
 bool GlassMainView::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == storage_percentage_ && event->type() == QEvent::MouseButtonRelease &&
+        static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton &&
         storage_percentage_->isVisible() && storage_percentage_->isEnabled()) {
-        editManualStorageCapacity();
+        showStorageMenu();
         return true;
     }
     return QWidget::eventFilter(watched, event);
@@ -1120,142 +1447,333 @@ bool GlassMainView::eventFilter(QObject *watched, QEvent *event)
 
 void GlassMainView::editManualStorageCapacity()
 {
-    const Account account = seafApplet->accountManager()->currentAccount();
-    if (!account.isValid() || account.accountInfo.totalStorage >= 0) return;
-    const qint64 existing = manualCapacity(account);
+    const Account account = cloud_ ? seafApplet->accountManager()->currentAccount() : Account{};
+    if (cloud_ && !account.isValid()) return;
+    const qint64 existing = cloud_ ? manualCapacity(account) : property("previewBudget").toLongLong();
     bool accepted = false;
-    const QString input = QInputDialog::getText(window(), tr("Cloud storage capacity"),
+    const QString input = QInputDialog::getText(cloud_ ? window() : nullptr, tr("Manual storage capacity"),
         tr("Enter the storage budget (e.g. 1 TB or 500 GB). Clear the field to remove it."),
         QLineEdit::Normal, inputCapacityText(existing), &accepted);
     if (!accepted) return;
     const QString trimmed = input.trimmed();
     const qint64 bytes = trimmed.isEmpty() ? -1 : parseCapacityText(trimmed);
     if (!trimmed.isEmpty() && bytes <= 0) {
-        QMessageBox::warning(window(), tr("Invalid capacity"), tr("Enter a positive capacity such as 1 TB or 500 GB."));
+        QMessageBox::warning(cloud_ ? window() : nullptr, tr("Invalid capacity"), tr("Enter a positive capacity such as 1 TB or 500 GB."));
         return;
     }
+#ifdef GRAPHITE_PREVIEW
+    if (!cloud_) {
+        setProperty("previewBudget", bytes);
+        setProperty("previewManual", bytes > 0);
+        updateStorage();
+        return;
+    }
+#endif
+    if (manualCapacityKey(seafApplet->accountManager()->currentAccount()) != manualCapacityKey(account)) return;
     QSettings settings(QStringLiteral("digART"), QStringLiteral("Seafile-Client"));
     if (bytes > 0) settings.setValue(manualCapacityKey(account), QString::number(bytes));
     else settings.remove(manualCapacityKey(account));
+    settings.setValue(manualCapacityKey(account)+ "-override",bytes>0);
+    settings.setValue(manualCapacityKey(account)+"-source",bytes>0?"manual":"automatic");
     updateStorage();
 }
 
 void GlassMainView::updateStorage()
 {
-    const Account account = seafApplet->accountManager()->currentAccount();
-    const AccountStorage::Usage reported{account.isValid() ? account.accountInfo.usedStorage : -1,
-                                         account.isValid() ? account.accountInfo.totalStorage : -1};
-    auto *service = AccountInfoService::instance();
-    const auto state = ConnectionState::instance()->state(account);
-    const bool cached = service->storageCached(account) || state != ConnectionState::Connected || service->storageFailed(account);
-    // Positive server quota always wins. Manual budget is only for unlimited/unavailable quota.
-    const qint64 manual = account.isValid() && reported.quota < 0 ? manualCapacity(account) : -1;
-    const bool canEdit = account.isValid() && reported.quota < 0;
-    const bool hasManual = manual > 0;
-    const AccountStorage::Usage effective{reported.used, hasManual ? manual : reported.quota};
-    QString details = reported.used >= 0 ? tr("%1 used").arg(readableFileSize(reported.used)) : tr("Usage unavailable");
-    if (effective.hasPercentage()) details += tr(" · %1%").arg(effective.percentage(), 0, 'f', 1);
-    storage_details_->setText(details);
-    QString ending;
-    if (canEdit) {
-        ending = hasManual ? tr("Manual %1  ✎").arg(inputCapacityText(manual))
-                           : tr("Set capacity  ✎");
-    } else if (reported.quota >= 0) {
-        ending = tr("Quota %1").arg(readableFileSize(reported.quota));
+    AccountStorage::Usage reported{-1,-1};
+    bool cached = false, available = false, force = false;
+    qint64 manual = -1;
+#ifdef GRAPHITE_PREVIEW
+    if (!cloud_) {
+        reported = {property("previewUsed").toLongLong(),property("previewQuota").toLongLong()};
+        cached = property("previewCached").toBool();
+        available = true;
+        force = property("previewManual").toBool();
+        if (force) manual = property("previewBudget").toLongLong();
+    } else
+#endif
+    {
+        const Account account = seafApplet->accountManager()->currentAccount();
+        available = account.isValid();
+        if (available) {
+            reported = {account.accountInfo.usedStorage,account.accountInfo.totalStorage};
+            auto *service = AccountInfoService::instance();
+            cached = service->storageCached(account) || service->storageFailed(account)
+                || ConnectionState::instance()->state(account) != ConnectionState::Connected;
+            const QString key = manualCapacityKey(account);
+            const QSettings prefs("digART","Seafile-Client");
+            const QString mode = prefs.value(key+"-source").toString();
+            if (mode != "automatic" && mode != "volume") {
+                manual = manualCapacity(account);
+                force = prefs.value(key+"-override",false).toBool();
+            }
+        }
     }
-    storage_percentage_->setText(ending);
-    storage_percentage_->setVisible(!ending.isEmpty());
-    storage_percentage_->setCursor(canEdit ? Qt::PointingHandCursor : Qt::ArrowCursor);
-    storage_percentage_->setToolTip(canEdit ? tr("Click to set, edit, or clear the manual cloud capacity") : tr("Server-reported quota"));
-    storage_bar_->setValue(effective.barValue());
+    const bool hasManual = manual > 0 && (force || reported.quota < 0);
+    const auto effective = GraphiteCapacity::select(reported, manual, force);
+    QString mode = hasManual ? tr("Manual") : tr("Automatic");
+    if (cached && effective.used>=0) mode += tr(" · Cached");
+    storage_mode_->setText(available ? tr("Account storage · %1").arg(mode) : tr("Account storage"));
+    const QString used = effective.used>=0 ? dashboardBytes(effective.used) : tr("Unavailable");
+    const QString total = effective.quota>=0 ? "/ " + dashboardBytes(effective.quota)
+                         : effective.unlimited() ? tr("/ Unlimited") : QString();
+    const QString percent = effective.hasPercentage()
+        ? tr("%1%").arg(effective.percentage(),0,'f',1)
+        : effective.quota>=0 ? tr("Options") : tr("Set capacity");
+    const qint64 free = effective.remaining();
+    const QString details = storage_mode_->text() + " · " + used + " " + total;
+    storage_details_->setText(used);
+    storage_total_->setText(total);
+    SecondaryTheme::localStyle(storage_percentage_,effective.hasPercentage()
+        ? "color:#89e2cc;font-size:18px;font-weight:600;background:transparent"
+        : "color:#89e2cc;font-size:13px;font-weight:600;background:transparent");
+    storage_percentage_->setText(percent);
+    storage_percentage_->setAccessibleName(tr("Storage capacity options · %1").arg(percent));
+    storage_free_->setText(free>=0 ? tr("%1 available").arg(dashboardBytes(free)) : QString());
+    storage_free_->setVisible(free>=0);
+    storage_percentage_->setVisible(available);
+    storage_picker_->setVisible(available);
+    storage_picker_->setProperty("manual", hasManual);
+    storage_percentage_->setCursor(Qt::PointingHandCursor);
+    storage_percentage_->setToolTip(tr("Storage source and capacity · %1").arg(percent));
+    storage_bar_->setVisible(effective.hasPercentage());
     // SEAFILE_STORAGE_COLORS_V1: actual usage percentage, not visual minimum fill.
     const double storagePercent = effective.hasPercentage() ? effective.percentage() : -1.0;
     const QString storageColor = storagePercent >= 90.0 ? QStringLiteral("#ED6060")
         : storagePercent >= 70.0 ? QStringLiteral("#EDA044")
-        : QStringLiteral("#65C989");
-    storage_bar_->setStyleSheet(
-        QStringLiteral("QProgressBar{border:0;border-radius:4px;background:rgba(180,198,220,55)}"
-                       "QProgressBar::chunk{border-radius:4px;background:%1}")
-            .arg(storageColor));
+        : QStringLiteral("#89e2cc");
+    storage_bar_->setUsage(effective.barValue(),QColor(storageColor));
     const QString explanation = hasManual
-        ? tr("Manually assigned capacity; percentage is cloud account usage divided by this budget. This is not live Linux free disk space.")
+        ? tr("Account usage compared with your manual capacity.")
         : reported.unlimited()
             ? tr("Unlimited account quota. Physical server capacity is not exposed by the account API.")
             : reported.quota == 0
                 ? tr("Zero account quota. A percentage cannot be calculated with a zero denominator.")
                 : tr("Server-reported account usage and quota, across libraries. This is not local disk capacity.");
-    const QString tooltip = explanation + (cached ? tr(" Showing the last available account values; they may be out of date.") : QString());
+    const QString tooltip = details + (effective.hasPercentage() ? tr(" · %1 free").arg(dashboardBytes(free)) : QString()) + "\n" + explanation + (cached ? tr(" Showing the last available account values; they may be out of date.") : QString());
+    for (auto *field : {storage_mode_,storage_details_,storage_total_,storage_free_})
+        field->setToolTip(tooltip);
     storage_bar_->setToolTip(tooltip);
-    storage_details_->setToolTip(tooltip);
     storage_bar_->setAccessibleDescription(details);
 }
 void GlassMainView::updateRates()
 {
-    activity_->updateTimes(); // Label repaint only; never starts a network request.
+    activity_->updateTimes();
+    const qint64 minute = QDateTime::currentSecsSinceEpoch() / 60;
+    if (displayed_minute_ != minute && last_synchronized_ > 0 && block_progress_ < 0 &&
+        last_sync_->text()!=tr("Open Issues for details"))
+        setDetail(last_sync_, tr("Last synchronized %1").arg(translateCommitTime(last_synchronized_)));
+    displayed_minute_ = minute;
     // Reevaluate evidence age while the dashboard is visible, using its existing
     // display timer. No new status polling/request loop is introduced.
-    updateConnection();
+    const auto phase = ConnectionState::instance()->state(seafApplet->accountManager()->currentAccount());
+    if (connection_->property("phase").toInt() != int(phase)) updateConnection();
     const RepoItem *item = selectedLibrary();
-    const bool warning = seafApplet->trayIcon()->haveSyncError()
-        || (item && item->localRepo().isValid() && item->localRepo().sync_state == LocalRepo::SYNC_STATE_ERROR);
+    const QString notice=seafApplet->trayIcon()->issueNotice();
+    if(errors_->property("issueNotice").toString()!=notice) {
+        errors_->setProperty("issueNotice",notice);
+        updateHero();
+    }
+    const bool warning = !notice.isEmpty() || library_tone_=="#ff8078" ||
+        phase==ConnectionState::Offline || phase==ConnectionState::AuthenticationRequired;
     if (errors_->property("hasErrors").toBool() != warning) {
         errors_->setProperty("hasErrors", warning);
         errors_->setIcon(glyph("warning", QColor(warning ? "#ffb36d" : "#a9bad0")));
     }
-    QString errorTip = tr("File synchronization error history");
-    if (item && item->localRepo().isValid() && item->localRepo().sync_state == LocalRepo::SYNC_STATE_ERROR) {
-        const QString detail = item->localRepo().sync_error_str;
-        errorTip = detail.isEmpty() ? tr("Library reports a synchronization error. Open file error history for details.")
-            : tr("%1\nOpen file error history for details.").arg(detail);
-    } else if (warning) errorTip = tr("New synchronization errors — open existing error details");
+    QString errorTip = tr("Check sync issues and device history");
+    if (item && item->localRepo().isValid() && item->localRepo().sync_state == LocalRepo::SYNC_STATE_ERROR)
+        errorTip.prepend(GraphiteIssues::reason(item->localRepo().sync_error_code)+"\n");
+    else if (!notice.isEmpty()) errorTip.prepend(notice+"\n");
     errors_->setToolTip(errorTip);
-    errors_->setVisible(warning);
-    errors_->setEnabled(daemon_available_ && seafApplet->rpcClient()->isConnected());
+    errors_->setVisible(true);
+    errors_->setEnabled(true);
     int up = -1, down = -1;
     auto *rpc = seafApplet->rpcClient();
     if (!daemon_available_ || !rpc->isConnected() || rpc->getUploadRate(&up) < 0) up = -1;
     if (!daemon_available_ || !rpc->isConnected() || rpc->getDownloadRate(&down) < 0) down = -1;
-    upload_->setText(up >= 0 ? readableFileSize(up) + "/s" : QString::fromUtf8("—"));
-    download_->setText(down >= 0 ? readableFileSize(down) + "/s" : QString::fromUtf8("—"));
+    upload_->setText(up >= 0 ? dashboardBytes(up) + "/s" : QString::fromUtf8("—"));
+    download_->setText(down >= 0 ? dashboardBytes(down) + "/s" : QString::fromUtf8("—"));
 }
 
 void GlassMainView::updatePauseButton()
 {
     const bool paused = !seafApplet->settingsManager()->autoSync();
-    pause_->setIcon(glyph(paused ? "play" : "pause", QColor(paused ? "#ffa342" : "#c7d0de")));
+    pause_->setIcon(glyph(paused ? "resumeControl" : "pauseControl", QColor(paused ? "#ffa342" : "#eeeef1")));
     pause_->setToolTip(paused ? tr("Resume automatic sync for all accounts") : tr("Pause automatic sync for all accounts"));
     pause_->setAccessibleName(pause_->toolTip());
     pause_->setEnabled(daemon_available_ && seafApplet->rpcClient()->isConnected());
 }
 
-void GlassMainView::showSettingsMenu()
+void GlassMainView::populateStorageMenu(QMenu *menu)
+{
+    menu->setObjectName("storageSourceMenu");
+    auto *automatic = menu->addAction(tr("Automatic · account quota"));
+    auto *manual = menu->addAction(tr("Manual capacity…"));
+    automatic->setCheckable(true);
+    manual->setCheckable(true);
+    const bool useBudget = storage_picker_->property("manual").toBool();
+    automatic->setChecked(!useBudget);
+    manual->setChecked(useBudget);
+    const QString scope = cloud_ ? manualCapacityKey(seafApplet->accountManager()->currentAccount()) : QString();
+    connect(automatic, &QAction::triggered, this, [this,scope] {
+        if (cloud_) {
+            const Account account = seafApplet->accountManager()->currentAccount();
+            if (!account.isValid() || manualCapacityKey(account) != scope) return;
+            QSettings prefs("digART","Seafile-Client");
+            prefs.setValue(scope+"-override",false);
+            prefs.setValue(scope+"-source","automatic");
+        } else {
+            setProperty("previewManual",false);
+        }
+        updateStorage();
+    });
+    connect(manual, &QAction::triggered, this, [this,scope] {
+        if (!cloud_ || manualCapacityKey(seafApplet->accountManager()->currentAccount()) == scope)
+            editManualStorageCapacity();
+    });
+}
+
+void GlassMainView::showStorageMenu()
 {
     auto *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    connect(menu->addAction(tr("Seafile settings...")), &QAction::triggered,
-            seafApplet->trayIcon(), &SeafileTrayIcon::showSettingsWindow);
-    connect(menu->addAction(tr("Cloud folder...")), &QAction::triggered,
-            this, [this] { CloudFolder::configure(window()); });
+    populateStorageMenu(menu);
+    menu->popup(storage_picker_->mapToGlobal(QPoint(storage_picker_->width()-menu->sizeHint().width(), storage_picker_->height())));
+}
+
+void GlassMainView::openSettingsPage(const QString &page)
+{
+#ifdef GRAPHITE_PREVIEW
+    if (!cloud_) { showGraphiteSample(this,page); return; }
+#endif
+    if (page == "Settings") seafApplet->trayIcon()->showSettingsWindow();
+    else CloudFolder::configure(window());
+}
+
+void GlassMainView::showSettingsMenu()
+{
+    auto *menu = new QMenu(this);
+    menu->setObjectName("graphiteSettingsMenu");
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction(refresh_);
     menu->addSeparator();
-    auto *enabled = menu->addAction(tr("Enable native glass"));
-    enabled->setCheckable(true);
-    enabled->setChecked(effects_);
-    connect(enabled, &QAction::toggled, this, [this](bool on) { effects_ = on; applyMaterial(); });
-    for (int alpha : {35, 55, 64, 90}) {
-        auto *action = menu->addAction(tr("Tint opacity: %1%").arg(alpha));
-        connect(action, &QAction::triggered, this, [this, alpha] { tint_ = alpha / 100.; update(); });
+    connect(menu->addAction(tr("Seafile settings…")), &QAction::triggered, this,
+            [this] { openSettingsPage("Settings"); });
+    connect(menu->addAction(tr("Cloud folder…")), &QAction::triggered, this,
+            [this] { openSettingsPage("Cloud folder"); });
+    const Account account = cloud_ ? seafApplet->accountManager()->currentAccount() : Account{};
+    if (!cloud_ || account.isValid()) {
+        populateStorageMenu(menu->addMenu(tr("Storage source")));
+        auto *profile=menu->addMenu(tr("Profile photo"));
+        const QString photoKey="Graphite/photo/"+AccountScope::identity(account);
+        connect(profile->addAction(tr("Use server avatar")),&QAction::triggered,this,[this,photoKey]{
+#ifdef GRAPHITE_PREVIEW
+            if (!cloud_) { avatar_->setIcon({}); avatar_->setText("LM"); return; }
+#endif
+            QSettings().remove(photoKey);
+            avatar_scope_.clear(); updateAccount();
+        });
+        connect(profile->addAction(tr("Choose local image…")),&QAction::triggered,this,[this,photoKey]{
+#ifdef GRAPHITE_PREVIEW
+            if (!cloud_) { avatar_->setText({}); setAvatar(QIcon(":/images/seafile-32.png")); return; }
+#endif
+            QString file=QFileDialog::getOpenFileName(window(),tr("Profile photo"),{},tr("Images (*.jpg *.jpeg *.png)"));
+            if(file.isEmpty())return;
+            QImageReader reader(file);
+            reader.setAutoTransform(true);
+            const auto size=reader.size();
+            QImage image;
+            if(size.isValid() && qint64(size.width())*size.height()<=32000000 &&
+               (reader.format()=="jpeg"||reader.format()=="png"))image=reader.read();
+            if(image.isNull()){
+                QMessageBox::warning(window(),tr("Photo unavailable"),tr("Choose a JPEG or PNG up to 32 megapixels."));
+                return;
+            }
+            image=image.scaled(96,96,Qt::KeepAspectRatioByExpanding,Qt::SmoothTransformation);
+            QBuffer buffer; buffer.open(QIODevice::WriteOnly);
+            if(image.copy((image.width()-96)/2,(image.height()-96)/2,96,96).save(&buffer,"PNG")){
+                QSettings().setValue(photoKey,buffer.data());
+                avatar_scope_.clear(); updateAccount();
+            }
+        });
     }
-    menu->popup(QCursor::pos());
+    menu->addSeparator();
+    auto *appearance = menu->addAction(tr("Appearance…"));
+    appearance->setObjectName("appearanceAction");
+    appearance->setEnabled(SecondaryTheme::enabled());
+    connect(appearance,&QAction::triggered,this,&GlassMainView::editAppearance);
+    menu->addSeparator();
+    auto *toggle = menu->addAction(library_info_->isHidden() ? tr("Show library details") : tr("Hide library details"));
+    connect(toggle,&QAction::triggered,this,[this]{library_info_->setVisible(library_info_->isHidden());});
+    connect(menu->addAction(tr("Minimize")),&QAction::triggered,window(),&QWidget::showMinimized);
+    auto *actions = menu->addMenu(tr("Tray actions"));
+    actions->setObjectName("trayActions");
+    // Reuse the tray actions and update their availability only on demand.
+    // "Seafile settings…" already opens the same settings window.
+    connect(actions,&QMenu::aboutToShow,this,[this,actions]{
+#ifdef GRAPHITE_PREVIEW
+        if (!cloud_) { populatePreviewTray(actions); return; }
+#endif
+        auto *trayIcon = seafApplet->trayIcon();
+        if (auto *tray = trayIcon->contextMenu()) {
+            QMetaObject::invokeMethod(trayIcon,"prepareContextMenu");
+            actions->clear();
+            for (auto *a : tray->actions()) {
+                if (a->isVisible() && a->objectName()!="traySettings") actions->addAction(a);
+            }
+        }
+    });
+    if (auto *anchor = findChild<QPushButton *>("graphiteSettings"))
+        menu->popup(anchor->mapToGlobal(QPoint(0,anchor->height())));
+    else menu->popup(QCursor::pos());
+}
+
+void GlassMainView::editAppearance()
+{
+    using namespace GraphiteAppearance;
+    const Options original=current();
+    auto live=[this](const Options &options) {
+        const auto old=current();
+        SecondaryTheme::apply(options);
+        static_cast<LibraryPath*>(library_path_)->renderPath();
+        if (old.blur!=options.blur || old.glass!=options.glass ||
+            (old.transparency==0)!=(options.transparency==0)) applyMaterial();
+        update();
+        if (!options.glass || !options.transparency) return tr("Opaque surface");
+        if (material_mode_=="Opaque fallback") return tr("Glass is unavailable here. The popup uses a solid tint.");
+        return material_mode_;
+    };
+    auto save=[this](const Options &options) {
+#ifndef GRAPHITE_PREVIEW
+        if (cloud_) {
+            QSettings store;
+            return GraphiteAppearance::save(store,options);
+        }
+#else
+        Q_UNUSED(options);
+#endif
+        return true; // The disconnected preview retains only its in-memory palette.
+    };
+    GraphiteAppearance::Editor editor(cloud_ ? window() : nullptr,live,save,!cloud_);
+    const QRect work=screen()->availableGeometry();
+    const QRect host=window()->frameGeometry();
+    const int beside=host.right()+18;
+    const int x=beside+editor.width()<=work.right()?beside:host.left()-editor.width()-18;
+    editor.move(qBound(work.left(),x,qMax(work.left(),work.right()-editor.width()-8)),
+                qBound(work.top()+30,host.top(),qMax(work.top()+30,work.bottom()-editor.height()-12)));
+    if (editor.exec()!=QDialog::Accepted) live(original);
 }
 
 void GlassMainView::applyMaterial()
 {
 #ifdef Q_OS_WIN32
-    material_mode_ = material(reinterpret_cast<HWND>(window()->winId()), effects_);
+    material_mode_ = qApp->platformName()=="windows"
+        ? material(reinterpret_cast<HWND>(window()->winId()), GraphiteAppearance::current())
+        : QStringLiteral("Opaque fallback");
 #else
     material_mode_ = "Opaque fallback";
 #endif
-    material_label_->setToolTip(QString::fromLatin1(kGlassBuildId) + "   /   " + material_mode_);
+    if(auto *b=findChild<QPushButton *>("graphiteSettings")) b->setToolTip(tr("Settings and actions")+" · "+material_mode_);
     update();
 }
 
@@ -1276,6 +1794,14 @@ void GlassMainView::showEvent(QShowEvent *event)
     if (!model_) return;
     model_->setDashboardActive(true);
     RepoService::instance()->start(); // Same service lifecycle as the hidden ReposTab.
+    // Brief tray openings restart the service timer. Refresh once if its last
+    // observation is overdue, retaining the existing retry interval and RPC guard.
+    if (!library_check_.isValid() || library_check_.elapsed() >= (refresh_failed_ ? 10000 : 300000)) {
+        library_check_.start();
+        RepoService::instance()->refresh();
+    }
+    AccountInfoService::instance()->refresh(); // gated by account freshness and in-flight state
+    updateAccount();
     rates_timer_->start();
     updateRates();
     updateLibraries();
@@ -1285,6 +1811,7 @@ void GlassMainView::showEvent(QShowEvent *event)
 
 void GlassMainView::hideEvent(QHideEvent *event)
 {
+    if (!cloud_) { QWidget::hideEvent(event); return; }
     rates_timer_->stop();
     model_update_timer_->stop();
     if (model_) model_->setDashboardActive(false);
@@ -1299,11 +1826,12 @@ void GlassMainView::paintEvent(QPaintEvent*)
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.fillRect(rect(), Qt::transparent);
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    QColor bg(17, 25, 39);
-    bg.setAlphaF(material_mode_ == "Opaque fallback" ? 1. : tint_);
+    const auto &appearance=GraphiteAppearance::current();
+    QColor bg=GraphiteAppearance::tintColor(appearance);
+    bg.setAlphaF(material_mode_=="Opaque fallback" ? 1. : 1.-appearance.transparency/100.);
     p.setBrush(bg);
-    p.setPen(QColor(160, 177, 202, 130));
-    p.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 20, 20);
+    p.setPen(appearance.light()?QColor(42,63,84,82):QColor(210,218,231,68));
+    p.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 16, 16);
 }
 
 void GlassMainView::mousePressEvent(QMouseEvent *event)
@@ -1316,7 +1844,7 @@ void GlassMainView::mousePressEvent(QMouseEvent *event)
 void GlassMainView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && event->pos().y() < 65) {
-        if (window()->isMaximized()) window()->showNormal(); else window()->showMaximized();
+        event->accept();
     } else QWidget::mouseDoubleClickEvent(event);
 }
 
@@ -1329,7 +1857,70 @@ void GlassMainView::dropEvent(QDropEvent *event)
 {
     const QString path = droppedFolder(event->mimeData());
     if (!sync_->isEnabled() || path.isEmpty()) return;
+    if (!cloud_) return;
     cloud_->createLibraryFromFolder(path);
     event->setDropAction(Qt::CopyAction);
     event->accept();
 }
+
+void GlassMainView::updateHero()
+{
+    QString state = library_state_;
+    QString icon = "clock";
+    QColor color("#b9bcc7");
+    const auto phase = ConnectionState::instance()->state(seafApplet->accountManager()->currentAccount());
+    int percent = block_progress_;
+    if (!daemon_available_ || !seafApplet->rpcClient()->isConnected()) {
+        state = tr("Daemon unavailable"); color = "#ff928b"; icon = "warning"; percent = -1;
+    } else if (phase == ConnectionState::AuthenticationRequired || phase == ConnectionState::Offline) {
+        state = phase==ConnectionState::Offline ? tr("Offline") : tr("Sign in required");
+        color="#eeae5c"; icon="warning"; percent=-1;
+    } else if (!seafApplet->settingsManager()->autoSync()) {
+        state=tr("Sync paused"); icon="pause"; color="#eeae5c"; percent=-1;
+    } else if (phase == ConnectionState::Connecting) {
+        state = tr("Connecting"); icon="refresh"; percent=-1;
+    } else if (library_tone_=="#ff8078") {
+        icon="warning"; color="#ff928b";
+    } else if(cached_libraries_) {
+        state=tr("Refresh failed"); icon="warning"; color="#eeae5c"; percent=-1;
+
+    } else if(library_tone_=="#7ad694") {
+        const auto review=seafApplet->trayIcon()->issueNotice();
+        const auto *item=selectedLibrary();
+        const bool flagged=item && review.isEmpty() && (GraphiteIssues::taskReport(item->localRepo().sync_error_code) ||
+            LastSyncError::instance()->getRepoSyncError(item->repo().id)>=0);
+        if(!review.isEmpty() || flagged || phase==ConnectionState::Unknown) {
+            state=!review.isEmpty()?review:flagged?tr("Review sync reports"):tr("Status unavailable");
+            icon="warning"; color="#ffbb77";
+            library_status_->setToolTip(tr("Open Issues to check the latest device reports."));
+        } else {
+            icon="check"; color="#89e2cc";
+            library_status_->setToolTip(state);
+        }
+    } else if(state==tr("Paused")||state==tr("Folders paused")) {
+        icon="pause"; color="#eeae5c";
+    } else if (percent>=0 || library_tone_=="#609ef0" ||
+               (selectedLibrary() && selectedLibrary()->localRepo().sync_state==LocalRepo::SYNC_STATE_ING)) {
+        color="#89e2cc"; icon="refresh";
+    }
+    if (state.isEmpty()) state=tr("Status unavailable");
+    ring_->showStatus(icon,color,percent);
+    library_status_->setText(state);
+    if (icon=="warning" && percent<0 && notice_->isHidden()) {
+        last_sync_->setText(tr("Open Issues for details"));
+    } else if (percent<0 && block_progress_>=0) last_sync_->setText(tr("Progress unavailable"));
+    else if(percent<0 && last_synchronized_>0 && last_sync_->text()==tr("Open Issues for details"))
+        setDetail(last_sync_,tr("Last synchronized %1").arg(translateCommitTime(last_synchronized_)));
+    if (percent>=0) {
+        const QString progress=tr("%1% of blocks").arg(percent);
+        const auto fm=last_sync_->fontMetrics();
+        const int space = qMax(50,last_sync_->width()-fm.horizontalAdvance(" · "+progress));
+        last_sync_->setText(fm.elidedText(libraries_->currentText(),Qt::ElideMiddle,space)+" · "+progress);
+    }
+    progress_->setVisible(percent>=0);
+    if(percent>=0)progress_->setValue(percent);
+}
+
+#ifdef GRAPHITE_PREVIEW
+#include "../../tests/graphite-preview.inc"
+#endif

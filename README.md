@@ -1,88 +1,31 @@
-# Seafile digART Edition
+# Seafile · digART Mod 1.2
 
-A redesigned Seafile desktop client for Windows, focused on intuitive synchronization, modern appearance and seamless Windows Explorer integration.
+[![Upstream Seafile 9.0.22](https://img.shields.io/badge/Seafile-9.0.22-2475b4)](https://github.com/haiwen/seafile-client)
+[![digART Mod 1.2](https://img.shields.io/badge/digART_Mod-1.2-207764)](https://github.com/digart11/seafile-client/releases/tag/v9.0.22-digart.1.2)
+![Windows x64](https://img.shields.io/badge/Windows-x64-396192)
 
-Based on Seafile Client 9.0.22.
+An independent Windows desktop client based on **Seafile 9.0.22**. The **1.2** version identifies the digART modifications. The client keeps the upstream protocol version.
 
-## Main interface
+**[Download the Windows x64 installer](https://github.com/digart11/seafile-client/releases/download/v9.0.22-digart.1.2/Seafile-digART-Mod-1.2-x64-Setup.exe)** · [Checksums](https://github.com/digart11/seafile-client/releases/download/v9.0.22-digart.1.2/SHA256SUMS.txt) · [Install or upgrade](INSTALL.md) · [Release notes](RELEASE.md)
 
-![Main dashboard](images/main.png)
+![Dashboard showing a synchronized sample library, transfer rates, storage and recent activity](images/dashboard.png)
 
-## Selective synchronization
+*The screenshot uses fictional account and file data.*
 
-![Synchronization manager](images/sync.png)
+## Working with the client
 
-*Folder names in the synchronization screenshot have been anonymized.*
+- **Refresh** updates the active account’s libraries, storage information and recent activity. **Pause** and **Resume** control automatic synchronization for all accounts.
+- **Manage** opens synchronization settings for the selected library. Its arrow offers **Sync now** and other library commands. Use **Open folder** for the local location.
+- **Account storage** shows usage across libraries. Choose the percentage to use the server quota or a manual capacity. See **Settings → Show library details** for the selected library’s size.
+- **View all** opens activity history. **Issues** helps investigate blocked replacements and conflicting versions. Preserve copies before choosing a resolution.
+- **Settings → Appearance** controls the five presets, accent, transparency and glass effects.
 
-## Features
+See [changes since the initial edition](CHANGELOG.md), [limitations and recovery](INSTALL.md#limitations-and-recovery) and [build instructions](BUILD.md).
 
-### Modern interface
+## Source and licenses
 
-- Redesigned glass-style dashboard.
-- Compact library management.
-- Consistent dark secondary windows.
-- Account storage usage and individual library sizes.
-- Recent file activity.
-- Direct access to synchronized folders.
+[Client and native sources](https://github.com/digart11/seafile-client/releases/download/v9.0.22-digart.1.2/Seafile-digART-Mod-1.2-Source.zip) · [Third-party sources](https://github.com/digart11/seafile-client/releases/download/v9.0.22-digart.1.2/Seafile-digART-Mod-1.2-Third-Party-Sources.zip) · [Notices](licenses/distribution/README.txt)
 
-### Synchronization
+This unofficial project builds on work by Seafile Ltd. and upstream contributors. The client uses the [Apache License 2.0](LICENSE). The native daemon uses [GPLv2 with an OpenSSL exception](licenses/Seafile-Daemon.txt). The shell extension and libsearpc carry their own Apache notices. See [NOTICE](NOTICE).
 
-- Unified synchronization manager.
-- Simplified first-time setup.
-- Individual local destinations for each library.
-- Full and selective folder synchronization.
-- Automatic conversion between synchronization modes.
-- Reconnection to existing local folders.
-- Disconnect synchronization without deleting local files.
-
-### Windows Explorer integration
-
-- Custom library folder icons.
-- Synchronization overlays for full and selective libraries.
-- Explorer navigation shortcuts.
-- Automatic library icon configuration.
-- Local desktop.ini customization excluded from synchronization.
-
-### Installation
-
-- Windows x64 installer.
-- Optional desktop shortcut.
-- Automatic startup.
-- Automatic application shutdown during uninstallation.
-- Account and synchronization settings retained when reinstalling.
-
-## Download
-
-Download the Windows x64 installer from the Releases section of this repository.
-
-## Compatibility
-
-Developed and tested on Windows 11 x64.
-
-Uses the existing Seafile server infrastructure. No customized server installation is required for the tested functionality.
-
-## Known limitations
-
-- In-place upgrades are not currently supported.
-- Paused overlay registration is not included in the installer.
-- Some dynamic overlay transitions and filesystem edge cases require further verification.
-
-## Source code
-
-Includes the customized desktop client, native synchronization daemon patch, Windows shell extension patch and installer configuration. See [BUILD.md](BUILD.md) for build information.
-
-## Credits
-
-Based on the original Seafile desktop client:
-
-https://github.com/haiwen/seafile-client
-
-Independent modifications by digART.
-
-This is an unofficial edition and is not affiliated with or endorsed by the original Seafile project.
-
-## License
-
-The desktop client retains its original Apache License 2.0.
-
-Additional components and third-party dependencies retain their respective licenses.
+The Windows package uses dynamically linked Qt 6.8.3 under LGPLv3 and other LGPL components. You may replace compatible libraries, modify them for your own use and reverse engineer the application to debug those modifications. See the installed Licenses folder and the linked source archives for component terms and rebuild materials.

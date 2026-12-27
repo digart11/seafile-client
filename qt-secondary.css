@@ -1,78 +1,96 @@
 /* Windows secondary surfaces. Dashboard widgets keep their existing styles. */
 QDialog, QDialog QStackedWidget, QDialog QTabWidget::pane {
-    background: #1C222C;
-    color: #EDF2F8;
+    background: #202228;
+    color: #EEEEF1;
+}
+/* Undo the legacy fixed 560 × 390 cap. The Designer form and the tab
+   layouts determine the starting size and leave room for translated text. */
+SettingsDialog { max-width: 16777215px; max-height: 16777215px; }
+QDialog QFrame#mFrame { border: 0; }
+QDialog QFrame#line, QDialog QFrame#line_2 {
+    background: #3F434C;
+    border: 0;
+    max-height: 1px;
 }
 QDialog QLabel {
-    color: #EDF2F8;
+    font-family: "Segoe UI";
+    color: #EEEEF1;
 }
 QDialog QLabel#mTitle {
-    color: #F0A34A;
+    font-family: "Segoe UI";
+    color: #89E2CC;
     font-size: 20px;
     font-weight: 600;
 }
-QDialog QLabel#hint, QDialog QLabel#hint_1, QDialog QLabel#hint_2, QDialog QLabel#hint_3 {
-    color: #A5B4C7;
+/* Match the specificity of the small, light-theme text in qt.css. */
+SettingsDialog QTabWidget::pane QLabel#desc, SettingsDialog QTabWidget::pane QLabel#desc_2,
+QDialog QLabel#hint, QDialog QLabel#hint_1, QDialog QLabel#hint_2, QDialog QLabel#hint_3,
+QDialog QLabel#mMergeHint, QDialog QLabel#loadingFailedText {
+    color: #C0C6D2;
+    font-size: 10pt;
 }
+SharedLinkDialog QLabel, SharedLinkDialog QCheckBox,
+SeafileLinkDialog QLabel, SeafileLinkDialog QCheckBox { font-size: 11pt; }
+RepoDetailDialog QLabel#mStatus[syncError="true"] { color: #FFAAA2; }
 QDialog QGroupBox {
-    background: #263140;
-    border: 1px solid #3A4656;
-    border-radius: 9px;
-    margin-top: 11px;
-    padding-top: 8px;
-    color: #EDF2F8;
+    background: #282B32;
+    border: 1px solid #3B3E46;
+    border-radius: 7px;
+    margin-top: 14px;
+    padding-top: 10px;
+    color: #EEEEF1;
 }
 QDialog QGroupBox::title {
     subcontrol-origin: margin;
     left: 9px;
     padding: 0 4px;
-    color: #A5B4C7;
+    color: #B4B8C5;
 }
 QDialog QPushButton, QDialog QToolButton {
-    background: #303D4E;
-    color: #EDF2F8;
-    border: 1px solid #465467;
-    border-radius: 9px;
+    background: #32353D;
+    color: #EEEEF1;
+    border: 1px solid #474C55;
+    border-radius: 7px;
     padding: 4px 12px;
 }
 QDialog QPushButton { min-height: 24px; }
 QDialog QToolButton { padding: 4px 7px; }
 QDialog QPushButton:hover:enabled, QDialog QToolButton:hover:enabled {
-    background: #3D4E63;
+    background: #41464E;
     border-color: #596B82;
 }
 QDialog QPushButton:pressed:enabled, QDialog QToolButton:pressed:enabled {
-    background: #263242;
+    background: #282B32;
     border-color: #60758F;
 }
 QDialog QPushButton:disabled, QDialog QToolButton:disabled {
-    background: #252E3A;
+    background: #26292F;
     border-color: #364151;
 }
 QDialog QPushButton:default:enabled, QDialog QPushButton[primaryAction="true"]:enabled {
-    background: #F0A34A;
-    color: #231A12;
-    border-color: #F0A34A;
+    background: #89E2CC;
+    color: #142627;
+    border-color: #89E2CC;
     font-weight: 600;
 }
 QDialog QPushButton:default:hover:enabled, QDialog QPushButton[primaryAction="true"]:hover:enabled {
-    background: #FFBA67;
-    border-color: #FFBA67;
+    background: #ABF2E0;
+    border-color: #ABF2E0;
 }
 QDialog QPushButton:default:pressed:enabled, QDialog QPushButton[primaryAction="true"]:pressed:enabled {
-    background: #DB8F39;
-    border-color: #DB8F39;
+    background: #61CDB3;
+    border-color: #61CDB3;
 }
 QDialog QLineEdit, QDialog QComboBox, QDialog QAbstractSpinBox,
 QDialog QTextEdit, QDialog QPlainTextEdit,
 ShibLoginDialog QLineEdit#addressText {
-    background: #151B23;
-    color: #EDF2F8;
+    background: #191B20;
+    color: #EEEEF1;
     border: 1px solid #3B485A;
-    border-radius: 9px;
+    border-radius: 7px;
     padding: 4px 9px;
-    selection-background-color: #384C63;
-    selection-color: #EDF2F8;
+    selection-background-color: #33544F;
+    selection-color: #EEEEF1;
 }
 QDialog QLineEdit, QDialog QComboBox, QDialog QAbstractSpinBox { min-height: 22px; }
 QDialog QLineEdit:hover:enabled, QDialog QComboBox:hover:enabled, QDialog QAbstractSpinBox:hover:enabled {
@@ -81,54 +99,57 @@ QDialog QLineEdit:hover:enabled, QDialog QComboBox:hover:enabled, QDialog QAbstr
 QDialog QComboBox { padding-right: 25px; }
 QDialog QComboBox::drop-down { width: 25px; border: 0; }
 QDialog QAbstractItemView {
-    background: #151B23;
-    alternate-background-color: #202A36;
-    color: #EDF2F8;
+    background: #191B20;
+    alternate-background-color: #24272D;
+    color: #EEEEF1;
     border: 1px solid #3B485A;
     border-radius: 8px;
-    selection-background-color: #384C63;
-    selection-color: #EDF2F8;
+    selection-background-color: #33544F;
+    selection-color: #EEEEF1;
     qproperty-focusPolicy: StrongFocus;
 }
 QDialog QHeaderView::section {
-    background: #263140;
-    color: #A5B4C7;
+    font-family: "Segoe UI";
+    font-size: 10pt;
+    font-weight: 600;
+    background: #282B32;
+    color: #B4B8C5;
     border: 0;
-    border-bottom: 1px solid #414C5B;
+    border-bottom: 1px solid #3F434C;
     padding: 6px 8px;
 }
 QDialog QTreeView::item, QDialog QListView::item, QDialog QTableView::item {
     min-height: 21px;
-    color: #EDF2F8;
+    color: #EEEEF1;
 }
 QDialog QAbstractItemView::item:selected {
-    background: #384C63;
-    color: #EDF2F8;
+    background: #33544F;
+    color: #EEEEF1;
 }
 QDialog QListView::item:selected { border-radius: 5px; }
-QDialog QTreeWidget#syncManagerTree { font-size: 14px; show-decoration-selected: 1; }
+QDialog QTreeWidget#syncManagerTree { show-decoration-selected: 1; }
 QDialog QTreeWidget#syncManagerTree::indicator { width: 16px; height: 16px; }
 QDialog QLabel:disabled, QDialog QCheckBox:disabled, QDialog QRadioButton:disabled,
 QDialog QPushButton:disabled, QDialog QToolButton:disabled, QDialog QLineEdit:disabled,
 QDialog QComboBox:disabled, QDialog QAbstractSpinBox:disabled, QDialog QAbstractItemView::item:disabled {
-    color: #8593A4;
+    color: #A1A9B7;
 }
-QDialog QCheckBox, QDialog QRadioButton { color: #EDF2F8; spacing: 7px; }
+QDialog QCheckBox, QDialog QRadioButton { color: #EEEEF1; spacing: 7px; }
 QDialog QCheckBox::indicator {
     width: 15px;
     height: 15px;
     border: 1px solid #7189A6;
-    background: #151B23;
+    background: #191B20;
     border-radius: 4px;
 }
 QDialog QCheckBox::indicator:checked, QDialog QCheckBox::indicator:indeterminate {
-    background: #79AFF6;
-    border-color: #79AFF6;
+    background: #89E2CC; /* check */
+    border-color: #89E2CC;
 }
 QDialog QCheckBox::indicator:checked { image: url(:/images/secondary-check.png); }
 QDialog QCheckBox::indicator:indeterminate { image: url(:/images/secondary-partial.png); }
 QDialog QCheckBox::indicator:hover:enabled, QDialog QCheckBox::indicator:focus:enabled {
-    border-color: #B3D3FF;
+    border-color: #B3FCE8;
 }
 QDialog QCheckBox::indicator:disabled { border-color: #536277; }
 QDialog QCheckBox::indicator:checked:disabled, QDialog QCheckBox::indicator:indeterminate:disabled {
@@ -137,39 +158,41 @@ QDialog QCheckBox::indicator:checked:disabled, QDialog QCheckBox::indicator:inde
 QDialog QPushButton:focus:enabled, QDialog QToolButton:focus:enabled, QDialog QLineEdit:focus:enabled,
 QDialog QComboBox:focus:enabled, QDialog QAbstractSpinBox:focus:enabled, QDialog QAbstractItemView:focus:enabled,
 QDialog QTextEdit:focus:enabled, QDialog QPlainTextEdit:focus:enabled {
-    border: 1px solid #82B5FA;
+    border: 1px solid #89E2CC;
 }
 QDialog QPushButton:default:focus:enabled, QDialog QPushButton[primaryAction="true"]:focus:enabled {
-    border-color: #FFF0D8;
+    border-color: #D2FFF5;
 }
 QDialog QTabWidget::pane {
-    border: 1px solid #414C5B;
+    border: 1px solid #3F434C;
     border-radius: 7px;
 }
 QDialog QTabBar::tab {
-    background: #263140;
-    color: #A5B4C7;
+    background: #282B32;
+    color: #B4B8C5;
     border-bottom: 2px solid transparent;
     padding: 6px 9px;
     margin-right: 2px;
 }
-QDialog QTabBar::tab:selected, QDialog QTabBar::tab:hover { color: #EDF2F8; }
-QDialog QTabBar::tab:selected { border-bottom-color: #F0A34A; }
-QDialog QTabBar::tab:focus { border-bottom-color: #82B5FA; }
+QDialog QTabBar::tab:selected, QDialog QTabBar::tab:hover { color: #EEEEF1; }
+QDialog QTabBar::tab:selected { border-bottom-color: #89E2CC; }
+QDialog QTabBar::tab:focus { border-bottom-color: #89E2CC; }
 QDialog QToolBar, QDialog QWidget#statusBar {
-    background: #263140;
-    color: #EDF2F8;
-    border-bottom: 1px solid #414C5B;
+    background: #282B32;
+    color: #EEEEF1;
+    border-bottom: 1px solid #3F434C;
 }
 QDialog QProgressBar {
-    background: #151B23;
-    color: #EDF2F8;
-    border: 1px solid #414C5B;
+    background: #191B20;
+    color: #EEEEF1;
+    border: 1px solid #3F434C;
     border-radius: 4px;
     text-align: center;
 }
-QDialog QProgressBar::chunk { background: #507FB4; border-radius: 3px; }
-QDialog QScrollBar:vertical, QDialog QScrollBar:horizontal { background: #1C222C; margin: 0; }
+/* White percentage labels must stay legible on both sides of the fill. */
+QDialog QProgressBar::chunk { background: #246859; border-radius: 3px; }
+QDialog QProgressBar[textVisible="false"]::chunk { background: #89E2CC; }
+QDialog QScrollBar:vertical, QDialog QScrollBar:horizontal { background: #202228; margin: 0; }
 QDialog QScrollBar:vertical { width: 11px; }
 QDialog QScrollBar:horizontal { height: 11px; }
 QDialog QScrollBar::handle { background: #536277; border-radius: 5px; min-height: 24px; min-width: 24px; }
@@ -178,36 +201,64 @@ QDialog QScrollBar::add-line, QDialog QScrollBar::sub-line { width: 0; height: 0
 QDialog QScrollBar::add-page, QDialog QScrollBar::sub-page { background: none; }
 
 FileBrowserDialog QToolBar#topBar, FileBrowserDialog QWidget#statusBar {
-    background: #263140;
-    border-color: #414C5B;
+    background: #282B32;
+    border-color: #3F434C;
 }
 FileBrowserDialog QToolBar QLabel, FileBrowserDialog QToolBar QPushButton {
-    color: #EDF2F8;
+    color: #EEEEF1;
 }
-FileBrowserDialog QToolBar QPushButton { background: #344050; qproperty-focusPolicy: StrongFocus; }
-FileBrowserDialog QToolBar QPushButton:hover { background: #46566B; border-color: #609EF0; }
+FileBrowserDialog QToolBar QPushButton { background: #30333A; qproperty-focusPolicy: StrongFocus; }
+FileBrowserDialog QToolBar QPushButton:hover { background: #46566B; border-color: #89E2CC; }
 FileBrowserDialog FileTableView QHeaderView::section:first,
 FileBrowserDialog FileBrowserSearchView QHeaderView::section:first { padding-left: 40px; }
-QDialog FileTableView::item, QDialog FileBrowserSearchView::item { border-top: 1px solid #344050; }
-QDialog SyncErrorsTableView::item { background: #151B23; color: #EDF2F8; }
-QDialog SyncErrorsTableView::item:selected { background: #384C63; color: #EDF2F8; }
-QDialog SeafileTabWidget QWidget#pane { background: #1C222C; }
+QDialog FileTableView::item, QDialog FileBrowserSearchView::item { border-top: 1px solid #30333A; }
+QDialog SyncErrorsTableView::item { background: #191B20; color: #EEEEF1; }
+QDialog SyncErrorsTableView::item:selected { background: #33544F; color: #EEEEF1; }
+QDialog SeafileTabWidget QWidget#pane { background: #202228; }
 
 QMenu {
-    background: #263140;
-    color: #EDF2F8;
+    background: #282B32;
+    color: #EEEEF1;
     border: 1px solid #3B485A;
-    border-radius: 9px;
+    border-radius: 7px;
     padding: 5px;
 }
-QMenu::item { padding: 6px 22px 6px 24px; border-radius: 5px; }
-QMenu::item:selected { background: #384C63; color: #EDF2F8; }
-QMenu::item:disabled { color: #8593A4; }
-QMenu::separator { height: 1px; background: #414C5B; margin: 4px 7px; }
+QMenu::item { padding: 6px 26px 6px 28px; border-radius: 5px; }
+QMenu::item:selected:enabled { background: #335E56; color: #FFFFFF; }
+QMenu::item:disabled { color: #A1A9B7; }
+QMenu::separator { height: 1px; background: #494E58; margin: 4px 8px; }
 QToolTip {
-    color: #EDF2F8;
-    background: #263140;
+    font-family: "Segoe UI";
+    font-size: 10pt;
+    color: #EEEEF1;
+    background: #282B32;
     border: 1px solid #536277;
     border-radius: 6px;
     padding: 4px;
 }
+
+QDialog QComboBox::down-arrow, QDialog QAbstractSpinBox::down-arrow {
+    image: url(:/images/filebrowser/down-arrow.png);
+    width: 10px; height: 6px;
+}
+QDialog QAbstractSpinBox::up-arrow {
+    image: url(:/images/filebrowser/up-arrow.png);
+    width: 10px; height: 6px;
+}
+QDialog QAbstractSpinBox::up-button, QDialog QAbstractSpinBox::down-button {
+    background-color: transparent; border: 0; width: 20px;
+}
+
+QDialog#appearanceEditor QSlider::groove:horizontal {
+    height: 5px; background: #474C55; border-radius: 2px;
+}
+QDialog#appearanceEditor QSlider::sub-page:horizontal {
+    background: #89E2CC; border-radius: 2px;
+}
+QDialog#appearanceEditor QSlider::handle:horizontal {
+    width: 15px; margin: -5px 0; background: #89E2CC; border-radius: 7px;
+}
+QDialog#appearanceEditor QSlider::handle:horizontal:focus { border: 2px solid #EEEEF1; }
+QDialog#appearanceEditor QToolButton[swatch="true"] { padding: 2px; border-radius: 6px; }
+QDialog#appearanceEditor QLabel[muted="true"] { color: #B4B8C5; font-size: 13px; }
+QDialog#appearanceEditor QLineEdit[invalid="true"] { border-color: #FF928B; }

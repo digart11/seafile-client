@@ -1,0 +1,3 @@
+native-source/** -text
+licenses/distribution/** -text
+*.cmd -text whitespace=cr-at-eol
